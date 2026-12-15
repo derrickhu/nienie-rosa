@@ -1,0 +1,10 @@
+node_modules/
+dist/
+wechat-minigame/
+.DS_Store
+*.log
+tmp/
+.env
+.env.*
+
+*.preview.qrcode.png

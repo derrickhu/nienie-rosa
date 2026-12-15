@@ -1,0 +1,49 @@
+{
+  "description": "捏捏烘焙坊（nienie-rosa）微信小游戏配置",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "postcss": false,
+    "minified": true,
+    "newFeature": true,
+    "uglifyFileName": false,
+    "uploadWithSourceMap": false,
+    "enhance": false,
+    "packNpmManually": false,
+    "packNpmRelationList": [],
+    "minifyWXSS": false,
+    "localPlugins": false,
+    "condition": false,
+    "swc": false,
+    "compileWorklet": false,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    },
+    "disableUseStrict": false,
+    "minifyWXML": false,
+    "useCompilerPlugins": false,
+    "disableSWC": true,
+    "ignoreUploadUnusedFiles": false,
+    "ignoreDevUnusedFiles": false
+  },
+  "compileType": "game",
+  "libVersion": "3.15.1",
+  "appid": "wxea7d98de649f5f58",
+  "projectname": "nienie-rosa",
+  "condition": {
+    "game": {
+      "currentL": -1,
+      "list": []
+    }
+  },
+  "simulatorPluginLibVersion": {},
+  "packOptions": {
+    "ignore": []
+  },
+  "editorSetting": {
+    "tabIndent": "insertSpaces",
+    "tabSize": 2
+  }
+}

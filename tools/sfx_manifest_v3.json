@@ -1,0 +1,65 @@
+{
+  "defaults": {
+    "bitrate": "96k",
+    "prompt_influence": 0.45,
+    "stereo": false
+  },
+  "sfx": [
+    {
+      "name": "liquid_pour",
+      "text": "close-mic ASMR thick glossy clear liquid silicone syrup slowly pouring into a small silicone mold, smooth warm viscous glug and gentle liquid flow, clean quiet studio, no reverb, no voice, no music",
+      "duration": 2.4,
+      "output": "../public/audio/asmr/liquid_pour.mp3",
+      "notes": "液态硅胶灌模倾倒"
+    },
+    {
+      "name": "silicone_stir",
+      "text": "close-mic ASMR wooden stick gently stirring thick clear liquid gel slime in a small cup, soft wet glossy swishing and tiny gentle gel folds, calm relaxing studio, no reverb, no voice, no music",
+      "duration": 2.0,
+      "output": "../public/audio/asmr/silicone_stir.mp3",
+      "notes": "搅拌棒调胶划圈"
+    },
+    {
+      "name": "mold_pop",
+      "text": "close-mic ASMR peeling a soft rubber silicone mold off a plump jelly squishy toy, satisfying gentle rubber suction release followed by a cute clean juicy bloop pop sound, dry studio, no music, no voice",
+      "duration": 1.1,
+      "output": "../public/audio/asmr/mold_pop.mp3",
+      "notes": "剥离脱模啵一声"
+    },
+    {
+      "name": "powder_pat",
+      "text": "close-mic ASMR soft fluffy makeup powder puff gently patting silky powder onto a plush velvet surface, warm muffled velvety puff pat sound, clean gentle tactile texture, no harsh static, no voice, no music",
+      "duration": 0.85,
+      "output": "../public/audio/asmr/powder_pat.mp3",
+      "notes": "粉扑拍手粉植绒"
+    },
+    {
+      "name": "squish_butter_press",
+      "text": "close-mic ASMR thumb pressing slowly and deeply into thick soft matte butter slime clay dough, warm deep muffled creamy clay compression sound, no wet splash, calm studio, no voice, no music",
+      "duration": 0.85,
+      "output": "../public/audio/asmr/squish_butter_press.mp3",
+      "notes": "慢回黄油土豆泥按压"
+    },
+    {
+      "name": "squish_butter_rebound",
+      "text": "close-mic ASMR finger lifting gently off thick soft butter clay dough, subtle warm soft suction release puff, muffled creamy texture, quiet dry studio, no voice, no music",
+      "duration": 0.7,
+      "output": "../public/audio/asmr/squish_butter_rebound.mp3",
+      "notes": "慢回黄油松手"
+    },
+    {
+      "name": "squish_mochi_press",
+      "text": "close-mic ASMR pressing fingers softly into a powdered velvety Japanese mochi rice cake cushion, soft powdery dough squeeze with delicate dry velvety rustle, dry studio, no voice, no music",
+      "duration": 0.85,
+      "output": "../public/audio/asmr/squish_mochi_press.mp3",
+      "notes": "磨砂植绒麻薯按压"
+    },
+    {
+      "name": "squish_mochi_rebound",
+      "text": "close-mic ASMR releasing a soft powdered mochi pillow toy, gentle airy pillowy cushion expansion sound, delicate powdery softness, quiet dry studio, no voice, no music",
+      "duration": 0.7,
+      "output": "../public/audio/asmr/squish_mochi_rebound.mp3",
+      "notes": "磨砂麻薯松手回弹"
+    }
+  ]
+}

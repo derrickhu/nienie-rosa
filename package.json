@@ -1,0 +1,31 @@
+{
+  "name": "nienie-rosa",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5173 --host",
+    "build": "tsc --noEmit && vite build",
+    "build:wechat": "node scripts/build-wechat.mjs",
+    "wx:check": "node /Users/rosa/rosa_games/game-skills/skills/10-dev/04-platform/wechat-minigame-export/scripts/upload_wx.mjs --project wechat-minigame --check --skip-cdn-check",
+    "wx:preview": "node scripts/build-wechat.mjs && node /Users/rosa/rosa_games/game-skills/skills/10-dev/04-platform/wechat-minigame-export/scripts/upload_wx.mjs --project wechat-minigame --preview --skip-cdn-check",
+    "wx:upload": "node scripts/build-wechat.mjs && node /Users/rosa/rosa_games/game-skills/skills/10-dev/04-platform/wechat-minigame-export/scripts/upload_wx.mjs --project wechat-minigame --skip-cdn-check",
+    "preview": "vite preview --port 4173",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "assets:textures": "uv run --with numpy --with pillow python tools/gen_textures.py",
+    "assets:hdri": "/Applications/Blender.app/Contents/MacOS/Blender --background --python tools/bake_studio_hdri.py",
+    "assets:audio": "python3 /Users/rosa/rosa_games/game-skills/skills/10-dev/03-art-audio/game-sfx-gen/scripts/gen_sfx.py --manifest tools/sfx_manifest_v2.json && python3 /Users/rosa/rosa_games/game-skills/skills/10-dev/03-art-audio/game-sfx-gen/scripts/master_audio.py public/audio/asmr --in-place",
+    "assets:3d": "python3 tools/batch_hunyuan3d_assets.py"
+  },
+  "dependencies": {
+    "three": "^0.174.0",
+    "tweakpane": "^4.0.5"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vitest": "^3.0.9"
+  }
+}

@@ -1,0 +1,136 @@
+{
+  "defaults": {
+    "bitrate": "128k",
+    "prompt_influence": 0.45,
+    "stereo": false
+  },
+  "sfx": [
+    {
+      "name": "crack_micro_01",
+      "text": "single sharp crisp thin caramelized sugar glaze snap, tiny brittle candy crust fracture tick, fast attack, clean short decay, dry, no reverb, no background noise, no music, no voice",
+      "duration": 0.35,
+      "output": "../public/audio/asmr/crack_micro_01.mp3",
+      "notes": "脆皮单点轻裂1"
+    },
+    {
+      "name": "crack_micro_02",
+      "text": "single delicate crisp thin hard chocolate candy shell cracking once, clean brittle snap, fast attack, dry studio close-mic, no reverb, no background noise, no music",
+      "duration": 0.35,
+      "output": "../public/audio/asmr/crack_micro_02.mp3",
+      "notes": "脆皮单点轻裂2"
+    },
+    {
+      "name": "crack_micro_03",
+      "text": "single tiny crisp hardened sugar icing flake snapping cleanly, short bright crunchy crack, dry close-mic, no reverb, no background noise, no music",
+      "duration": 0.32,
+      "output": "../public/audio/asmr/crack_micro_03.mp3",
+      "notes": "脆皮单点轻裂3"
+    },
+    {
+      "name": "crack_micro_04",
+      "text": "single crisp thin wax candy crust micro crack pop, clean dry brittle tick, short decay, no reverb, no background noise, no music",
+      "duration": 0.32,
+      "output": "../public/audio/asmr/crack_micro_04.mp3",
+      "notes": "脆皮单点轻裂4"
+    },
+    {
+      "name": "crack_crunch_01",
+      "text": "crisp creme brulee caramelized sugar crust cracking cleanly under gentle press, three distinct brittle candy shell snaps, intimate dry close-mic ASMR, no reverb, no background hiss, no music",
+      "duration": 0.65,
+      "output": "../public/audio/asmr/crack_crunch_01.mp3",
+      "notes": "脆皮破壳酥裂1"
+    },
+    {
+      "name": "crack_crunch_02",
+      "text": "thin hard glossy sugar candy glaze shattering into crisp brittle flakes, satisfying clean crunchy snaps, close-mic dry studio recording, no reverb, no background hiss, no music",
+      "duration": 0.65,
+      "output": "../public/audio/asmr/crack_crunch_02.mp3",
+      "notes": "脆皮破壳酥裂2"
+    },
+    {
+      "name": "crack_crunch_03",
+      "text": "crisp thin chocolate shell coating breaking cleanly over soft pudding, sharp pleasant crunchy crackle, dry close-mic ASMR, no reverb, no background hiss, no music",
+      "duration": 0.60,
+      "output": "../public/audio/asmr/crack_crunch_03.mp3",
+      "notes": "脆皮破壳酥裂3"
+    },
+    {
+      "name": "squish_press_01",
+      "text": "soft cute bouncy silicone jelly mochi toy being gently pressed once, clean soft rubbery tactile squish pop, warm muted attack, short decay, dry close-mic, no static noise, no reverb, no music",
+      "duration": 0.42,
+      "output": "../public/audio/asmr/squish_press_01.mp3",
+      "notes": "软糯果冻按压1"
+    },
+    {
+      "name": "squish_press_02",
+      "text": "gentle finger poke into soft plump silicone pudding toy, cute subtle rubbery gel bounce and soft suction pop, clean short decay, dry close-mic, no background noise, no reverb, no music",
+      "duration": 0.40,
+      "output": "../public/audio/asmr/squish_press_02.mp3",
+      "notes": "软糯果冻按压2"
+    },
+    {
+      "name": "squish_rebound_01",
+      "text": "soft elastic gummy jelly toy rebounding cleanly after release, gentle plump bouncy rubbery bloop thump, cute subtle tactile, dry, no reverb, no background noise, no music",
+      "duration": 0.35,
+      "output": "../public/audio/asmr/squish_rebound_01.mp3",
+      "notes": "松手Q弹回弹"
+    },
+    {
+      "name": "glaze_dip_01",
+      "text": "dipping dessert gently into smooth thick creamy icing glaze bowl, soft pleasant thick liquid coat sound, warm clean, dry close-mic, no harsh noise, no reverb, no music",
+      "duration": 0.65,
+      "output": "../public/audio/asmr/glaze_dip_01.mp3",
+      "notes": "蘸取厚糖霜酱"
+    },
+    {
+      "name": "hairdryer_loop",
+      "text": "steady gentle warm electric handheld hair dryer airflow blow sound, smooth cozy medium-level air whoosh, consistent volume, clean studio close-mic, no music, no voice",
+      "duration": 2.4,
+      "loop": true,
+      "output": "../public/audio/asmr/hairdryer_loop.mp3",
+      "notes": "吹风机柔风循环"
+    },
+    {
+      "name": "charm_plop_01",
+      "text": "tiny smooth glossy resin bead dropping gently into soft clear jelly, cute soft muted plop, short clean decay, dry, no reverb, no background noise, no music",
+      "duration": 0.35,
+      "output": "../public/audio/asmr/charm_plop_01.mp3",
+      "notes": "投放萌宠填料"
+    },
+    {
+      "name": "drizzle_sauce_01",
+      "text": "squeezing soft whipped cream or thick glossy chocolate glaze from pastry piping bag, short pleasant creamy squirt, clean dry close-mic, no hiss, no reverb, no music",
+      "duration": 0.45,
+      "output": "../public/audio/asmr/drizzle_sauce_01.mp3",
+      "notes": "淋酱与裱花"
+    },
+    {
+      "name": "sprinkle_shake_01",
+      "text": "tiny colorful candy sugar sprinkles pattering delicately onto frosted cake, light crisp musical tapping grains, clean dry close-mic, no static noise, no reverb, no music",
+      "duration": 0.55,
+      "output": "../public/audio/asmr/sprinkle_shake_01.mp3",
+      "notes": "摇罐撒糖针"
+    },
+    {
+      "name": "table_clatter_01",
+      "text": "crisp hard candy bead dropping and tapping once on smooth white ceramic dish, bright clean light clink tap, fast attack, short decay, dry, no reverb, no music",
+      "duration": 0.35,
+      "output": "../public/audio/asmr/table_clatter_01.mp3",
+      "notes": "脆片水果落桌1"
+    },
+    {
+      "name": "table_clatter_02",
+      "text": "two tiny crisp sugar shell crumbs gently bouncing on smooth porcelain surface, light delicate clatter, short decay, dry, no reverb, no background noise, no music",
+      "duration": 0.32,
+      "output": "../public/audio/asmr/table_clatter_02.mp3",
+      "notes": "脆片水果落桌2"
+    },
+    {
+      "name": "ui_tap_01",
+      "text": "soft cute round pastel plastic bakery button click, crisp light tactile pop, fast attack, 0.18s short decay, dry, no reverb, no background noise, no music",
+      "duration": 0.22,
+      "output": "../public/audio/asmr/ui_tap_01.mp3",
+      "notes": "清脆治愈UI点击"
+    }
+  ]
+}

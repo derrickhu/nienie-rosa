@@ -1,0 +1,645 @@
+:root {
+  --bg: #e7ecf6;
+  --ink: #242938;
+  --ink-soft: #667085;
+  --card-bg: rgba(255, 255, 255, 0.88);
+  --card-border: rgba(36, 41, 56, 0.14);
+  --pill-bg: rgba(255, 255, 255, 0.84);
+  --accent: #242938;
+  --accent-pink: #df7cb8;
+  --shadow-soft: 0 10px 28px rgba(34, 44, 72, 0.09);
+  --shadow-pill: 0 4px 14px rgba(34, 44, 72, 0.08);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'SF Pro Display',
+    'Segoe UI', sans-serif;
+  color: var(--ink);
+}
+
+#gl-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+
+#gl-canvas:active {
+  cursor: grabbing;
+}
+
+#ui-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: max(14px, env(safe-area-inset-top)) 16px max(18px, env(safe-area-inset-bottom));
+  z-index: 10;
+}
+
+/* ---------- Top Stack (Nav + Step Card stay cleanly at top!) ---------- */
+.top-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  pointer-events: none;
+}
+
+/* ---------- Top Navigation Bar ---------- */
+.top-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+}
+
+.nav-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+  flex-shrink: 0;
+}
+
+.tab-btn {
+  border: 1.5px solid rgba(36, 41, 56, 0.10);
+  background: var(--pill-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: var(--shadow-pill);
+  transition: transform 0.14s ease, background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.tab-btn:hover {
+  transform: translateY(-1px);
+  color: var(--ink);
+}
+
+.tab-btn.active {
+  background: #ffffff;
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c5cedf;
+}
+
+.tab-btn.active .tab-dot {
+  background: var(--accent-pink);
+}
+
+.top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+  flex-shrink: 0;
+}
+
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(36, 41, 56, 0.10);
+  background: var(--pill-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink);
+  font-size: 15px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: var(--shadow-pill);
+  transition: transform 0.14s ease, background 0.15s ease, border-color 0.15s ease;
+}
+
+.icon-btn:hover {
+  transform: translateY(-1px);
+  background: #ffffff;
+}
+
+.icon-btn.active {
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+}
+
+/* ---------- Studio Dashed Stepper Card (Ref Video Signature!) ---------- */
+.center-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+}
+
+.step-card {
+  pointer-events: auto;
+  width: min(440px, calc(100vw - 28px));
+  background: var(--card-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1.5px dashed rgba(36, 41, 56, 0.24);
+  border-radius: 18px;
+  padding: 13px 16px 11px;
+  text-align: center;
+  box-shadow: var(--shadow-soft);
+}
+
+.step-card-header {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+
+.step-card-sub {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  line-height: 1.4;
+  margin-bottom: 10px;
+}
+
+.step-progress-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.mini-bar {
+  width: 110px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(36, 41, 56, 0.1);
+  overflow: hidden;
+}
+
+.mini-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #8ea8f2, #e38ec8);
+  transition: width 0.16s ease;
+}
+
+.step-pills {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(36, 41, 56, 0.08);
+}
+
+.step-pill {
+  border: none;
+  background: transparent;
+  padding: 3px 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #8c95a9;
+  cursor: pointer;
+  position: relative;
+  transition: color 0.15s ease;
+}
+
+.step-pill:hover {
+  color: var(--ink);
+}
+
+.step-pill.active {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.step-pill.active::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+/* ---------- Bottom Controls & Swatches ---------- */
+.bottom-dock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.swatch-bar-wrap {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+}
+
+.step-arrow {
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1.5px solid rgba(36, 41, 56, 0.12);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  box-shadow: var(--shadow-pill);
+  transition: transform 0.14s ease, background 0.15s ease;
+}
+
+.step-arrow.primary {
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+}
+
+.step-arrow:hover {
+  transform: scale(1.06);
+}
+
+.swatch-tray {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: var(--shadow-soft);
+  overflow-x: auto;
+  max-width: min(560px, calc(100vw - 116px));
+}
+
+.swatch-item {
+  border: none;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  padding: 3px 4px;
+  min-width: 54px;
+  position: relative;
+  transition: transform 0.14s ease;
+}
+
+.swatch-item:hover {
+  transform: translateY(-2px);
+}
+
+.swatch-circle {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 3px 10px rgba(34, 44, 72, 0.14), inset 0 2px 4px rgba(255, 255, 255, 0.55);
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  background: #f4f6fb;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+  overflow: visible;
+}
+
+.swatch-img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 4px rgba(36, 46, 80, 0.18));
+}
+
+.swatch-item.active .swatch-circle {
+  box-shadow: 0 0 0 2.5px #ffffff, 0 0 0 4.5px var(--ink);
+  transform: scale(1.05);
+}
+
+.swatch-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.swatch-item.active .swatch-label {
+  color: var(--ink);
+}
+
+.swatch-badge {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+}
+
+/* ---------- Action CTA Row (Finish / Squeeze Step) ---------- */
+.cta-row {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.pill-cta {
+  border: 1.5px solid rgba(36, 41, 56, 0.14);
+  background: rgba(255, 255, 255, 0.92);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 700;
+  padding: 10px 18px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: var(--shadow-pill);
+  transition: transform 0.14s ease, background 0.15s ease;
+}
+
+.pill-cta.primary {
+  background: var(--ink);
+  color: #ffffff;
+  border-color: var(--ink);
+}
+
+.pill-cta:hover {
+  transform: translateY(-1px);
+}
+
+/* ---------- Play Mode Bottom 5-Gesture Tactile Pill Bar ---------- */
+.play-hud-top {
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(36, 41, 56, 0.10);
+  box-shadow: var(--shadow-pill);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.play-pill-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.90);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow: var(--shadow-soft);
+}
+
+.gesture-btn {
+  border: none;
+  background: transparent;
+  padding: 7px 13px;
+  border-radius: 999px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+  color: var(--ink-soft);
+  transition: background 0.15s ease, color 0.15s ease, transform 0.14s ease;
+}
+
+.gesture-btn .g-icon {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.gesture-btn .g-label {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.gesture-btn.active {
+  background: var(--ink);
+  color: #ffffff;
+}
+
+.gesture-btn:hover:not(.active) {
+  background: rgba(36, 41, 56, 0.06);
+  color: var(--ink);
+}
+
+/* ---------- Shelf Overlay ---------- */
+.shelf-overlay {
+  pointer-events: auto;
+  position: fixed;
+  inset: 74px 16px 20px;
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-radius: 24px;
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow: var(--shadow-soft);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.shelf-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.shelf-header h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 14px;
+  overflow-y: auto;
+  padding-bottom: 10px;
+}
+
+.shelf-card {
+  background: #ffffff;
+  border-radius: 16px;
+  border: 1px solid rgba(36, 41, 56, 0.10);
+  overflow: hidden;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(34, 44, 72, 0.06);
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  text-align: left;
+  padding: 0;
+}
+
+.shelf-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px rgba(34, 44, 72, 0.12);
+}
+
+.shelf-card img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  display: block;
+  background: #e7ecf6;
+}
+
+.shelf-card-meta {
+  padding: 8px 10px;
+}
+
+.shelf-card-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+
+.shelf-card-sub {
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.shelf-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--ink-soft);
+  text-align: center;
+}
+
+.toast {
+  position: fixed;
+  top: 98px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  max-width: min(360px, calc(100vw - 32px));
+  text-align: center;
+  background: rgba(36, 41, 56, 0.92);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 999px;
+  box-shadow: 0 8px 20px rgba(36, 41, 56, 0.22);
+  z-index: 60;
+  animation: toastFade 1.8s ease forwards;
+}
+
+@keyframes toastFade {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  12%,
+  78% {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+}
+
+@media (max-width: 520px) {
+  #ui-root {
+    padding: max(10px, env(safe-area-inset-top)) 10px max(14px, env(safe-area-inset-bottom));
+  }
+  .tab-btn {
+    font-size: 12px;
+    padding: 6px 9px;
+    gap: 4px;
+  }
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+    font-size: 13px;
+  }
+  .step-card {
+    padding: 10px 12px 9px;
+    width: min(390px, calc(100vw - 20px));
+  }
+  .gesture-btn {
+    padding: 6px 8px;
+  }
+}

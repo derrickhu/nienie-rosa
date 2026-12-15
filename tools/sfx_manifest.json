@@ -1,0 +1,100 @@
+{
+  "defaults": {
+    "bitrate": "128k",
+    "prompt_influence": 0.45,
+    "stereo": false
+  },
+  "sfx": [
+    {
+      "name": "squish_wet_soft_01",
+      "text": "close-mic ASMR soft translucent silicone gel squishy being slowly pressed and squeezed by fingers, gentle sticky rubbery suction and smooth elastic rub, dry studio recording, no music, no reverb",
+      "duration": 1.2,
+      "output": "../public/audio/asmr/squish_wet_soft_01.mp3",
+      "notes": "慢按透明果冻硅胶主体"
+    },
+    {
+      "name": "squish_wet_soft_02",
+      "text": "close-mic ASMR sticky soft jelly mochi toy squishing gently, subtle moist silicone friction and springy rebound, intimate crisp studio sound, dry, no reverb",
+      "duration": 1.1,
+      "output": "../public/audio/asmr/squish_wet_soft_02.mp3",
+      "notes": "慢按硅胶变体2"
+    },
+    {
+      "name": "crack_micro_01",
+      "text": "close-mic ASMR single crisp thin wax sugar shell hairline crack snap, delicate brittle glaze fracture tick, ultra clean dry studio recording, no reverb",
+      "duration": 0.35,
+      "output": "../public/audio/asmr/crack_micro_01.mp3",
+      "notes": "脆皮轻裂微响1"
+    },
+    {
+      "name": "crack_micro_02",
+      "text": "close-mic ASMR delicate crisp thin chocolate candy glaze cracking softly under gentle finger pressure, clean sharp brittle snap, dry, no reverb",
+      "duration": 0.35,
+      "output": "../public/audio/asmr/crack_micro_02.mp3",
+      "notes": "脆皮轻裂微响2"
+    },
+    {
+      "name": "crack_crunch_01",
+      "text": "close-mic ASMR crispy thin wax and hardened sugar crust shattering and crackling over soft squishy silicone, satisfying cascading brittle shell crunches, ultra crisp studio ASMR, dry",
+      "duration": 0.75,
+      "output": "../public/audio/asmr/crack_crunch_01.mp3",
+      "notes": "脆皮破壳爆裂1"
+    },
+    {
+      "name": "crack_crunch_02",
+      "text": "close-mic ASMR crisp glazed sugar coating cracking into tiny brittle flakes on a soft toy, multiple sharp satisfying crunchy snaps, intimate dry studio recording",
+      "duration": 0.7,
+      "output": "../public/audio/asmr/crack_crunch_02.mp3",
+      "notes": "脆皮破壳爆裂2"
+    },
+    {
+      "name": "rub_powder_01",
+      "text": "close-mic ASMR fingertip gently rubbing fine dry powdered sugar and crispy matte wax flakes on soft silicone, subtle grainy papery rustle, intimate dry studio",
+      "duration": 1.4,
+      "output": "../public/audio/asmr/rub_powder_01.mp3",
+      "notes": "搓揉糖粉脆皮摩擦"
+    },
+    {
+      "name": "glaze_dip_01",
+      "text": "close-mic ASMR dipping soft object smoothly into thick glossy icing glaze bowl, creamy viscous liquid plop and smooth thick surface tension lift, clean studio",
+      "duration": 1.2,
+      "output": "../public/audio/asmr/glaze_dip_01.mp3",
+      "notes": "蘸取厚糖霜酱"
+    },
+    {
+      "name": "hairdryer_soft_01",
+      "text": "close-mic ASMR gentle warm miniature hairdryer soft airflow hum, soothing steady air whoosh, warm and cozy, seamless loopable",
+      "duration": 2.0,
+      "output": "../public/audio/asmr/hairdryer_soft_01.mp3",
+      "notes": "吹风机吹干气流"
+    },
+    {
+      "name": "drizzle_sauce_01",
+      "text": "close-mic ASMR squeezing glossy thick chocolate sauce from a small pastry bottle, soft creamy liquid squirt, clean dry studio",
+      "duration": 0.8,
+      "output": "../public/audio/asmr/drizzle_sauce_01.mp3",
+      "notes": "挤巧克力淋酱"
+    },
+    {
+      "name": "charm_plop_01",
+      "text": "close-mic ASMR tiny miniature glossy resin bead charm dropping softly into clear soft jelly gel, cute muted dampened plop, clean dry",
+      "duration": 0.4,
+      "output": "../public/audio/asmr/charm_plop_01.mp3",
+      "notes": "填料小公仔落入胶体"
+    },
+    {
+      "name": "sprinkle_shake_01",
+      "text": "close-mic ASMR tiny sugar sprinkles rattling inside small glass shaker jar and pattering delicately onto frosting, crisp delicate rain of tiny grains, dry",
+      "duration": 0.8,
+      "output": "../public/audio/asmr/sprinkle_shake_01.mp3",
+      "notes": "摇罐撒彩色糖针"
+    },
+    {
+      "name": "table_clatter_01",
+      "text": "close-mic ASMR tiny crisp candy shell flake and miniature glossy cherry tapping gently on clean smooth white ceramic tabletop, delicate light clatter, dry",
+      "duration": 0.4,
+      "output": "../public/audio/asmr/table_clatter_01.mp3",
+      "notes": "脆片与水果滚落桌面"
+    }
+  ]
+}

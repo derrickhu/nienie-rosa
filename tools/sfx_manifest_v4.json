@@ -1,0 +1,28 @@
+{
+  "defaults": {
+    "prompt_influence": 0.65
+  },
+  "sfx": [
+    {
+      "name": "lava_ooze",
+      "text": "ASMR close-mic thick glossy molten cheese and jam slowly oozing and squelching out of a soft crispy mochi rice cake, creamy wet viscous lava pour sound, clean studio recording, no voice, no background noise",
+      "duration": 1.3,
+      "output": "public/audio/asmr/lava_ooze.mp3",
+      "notes": "Viscous molten filling oozing out when squeezing lava crispy rice cake"
+    },
+    {
+      "name": "bag_crinkle",
+      "text": "ASMR close-mic crisp clear cellophane OPP plastic gift bag crinkling softly and sealing a zip-lock slider shut, satisfying clean tactile packaging sound, studio recording, no voice",
+      "duration": 1.2,
+      "output": "public/audio/asmr/bag_crinkle.mp3",
+      "notes": "Sealing & squishing transparent OPP zip-lock squishy bag"
+    },
+    {
+      "name": "cash_register",
+      "text": "Cute cozy Japanese bakery boutique checkout chime, bright sparkling glass bell ding followed by two cheerful soft wooden coin clinks, warm kawaii shop sale reward sound, clean studio",
+      "duration": 1.1,
+      "output": "public/audio/asmr/cash_register.mp3",
+      "notes": "Selling a packed handmade squishy to a customer"
+    }
+  ]
+}
