@@ -1,3 +1,4 @@
+import { TouchGesture, pinchAmount } from './TouchGesture';
 import * as THREE from 'three';
 import {
   CREAM_COLORS,
@@ -37,7 +38,6 @@ import type {
   PackageStyleId,
   PigmentId,
   PipingNozzleId,
-  PlayGestureId,
   SaleValuation,
   SavedSquishyRecipe,
   ShapeId,
@@ -136,7 +136,6 @@ export interface WorkshopSnapshot {
   activeToppingId: ToppingId;
   activeNozzleId: PipingNozzleId;
   activeCreamColorId: CreamColorId;
-  playGesture: PlayGestureId;
   fillingCounts: Record<FillingId, number>;
   pourPercent: number;
   mixPercent: number;
@@ -235,7 +234,6 @@ export class SquishyWorkshopApp {
   private activeToppingId: ToppingId = 'bow';
   private activeNozzleId: PipingNozzleId = 'star';
   private activeCreamColorId: CreamColorId = 'milk_white';
-  private playGesture: PlayGestureId = 'hold';
   private packageStyle: PackageStyleId = 'opp_zip';
   private packSealProgress = 0;
   private justSoldCoins: number | null = null;
@@ -289,6 +287,9 @@ export class SquishyWorkshopApp {
   private frameCounter = 0;
   private isOrbitDragging = false;
   private activePoke: ActivePoke | null = null;
+  private gesture: TouchGesture | null = null;
+  private afterPinch = false;
+  private cancelInput?: () => void;
   private stretchStartLocal = new THREE.Vector3();
   private stretchAnchorWorld = new THREE.Vector3();
   private stretchPlane = new THREE.Plane();
@@ -631,6 +632,7 @@ export class SquishyWorkshopApp {
   // ============================================================
 
   public setTab(tab: AppTab): void {
+    this.cancelInput?.();
     this.audio.unlock();
     if (tab === this.tab) return;
     if (tab === 'make' && this.justSoldCoins !== null) {
@@ -649,6 +651,7 @@ export class SquishyWorkshopApp {
   }
 
   public setMakeStep(step: MakeStep): void {
+    this.cancelInput?.();
     this.audio.unlock();
     if (this.tab === 'make' && this.makeStep === step) return;
     this.tab = 'make';
@@ -925,15 +928,6 @@ export class SquishyWorkshopApp {
     this.emitSnapshot(true);
   }
 
-  public setPlayGesture(gesture: PlayGestureId): void {
-    this.audio.unlock();
-    this.playGesture = gesture;
-    if (gesture === 'turn') {
-      this.targetCamYaw += 0.35;
-    }
-    this.emitSnapshot(true);
-  }
-
   public setPackageStyle(style: PackageStyleId): void {
     this.audio.unlock();
     if (style === this.packageStyle || this.justSoldCoins !== null) return;
@@ -1072,6 +1066,7 @@ export class SquishyWorkshopApp {
   }
 
   public resetAll(silent = false): void {
+    this.cancelInput?.();
     if (!silent) this.audio.unlock();
     this.audio.stopAllLoops();
     this.surfaceState.reset();
@@ -1476,38 +1471,83 @@ export class SquishyWorkshopApp {
     const wx = getWx();
 
     let owner: number | null = null;
+    let second: { id: number; x: number; y: number; dx: number; dy: number } | null = null;
     const start = (id: number, x: number, y: number) => {
-      if (owner !== null) return;
-      owner = id;
-      this.handleInputStart(x, y);
+      if (owner === null) {
+        owner = id;
+        this.handleInputStart(x, y);
+        return;
+      }
+      if (owner === id || second || !this.gesture || !this.activePoke || this.canvasUI?.overControls(x, y)) return;
+      const dx = x - this.lastPointerX, dy = y - this.lastPointerY;
+      if (Math.hypot(dx, dy) < 32) return;
+      const hit = this.raycastSquishy(x, y);
+      if (!hit) return;
+      second = { id, x, y, dx, dy };
+      const poke = this.activePoke;
+      poke.mode = 'pair';
+      poke.depth = .1;
+      poke.pair = { other: this.getRestPointFromHit(hit), amount: 0 };
+      this.gesture = null;
     };
-    const end = (cancel: boolean) => {
-      if (owner === null) return;
+    const move = (id: number, x: number, y: number) => {
+      if (!second) {
+        if (id === owner) this.handleInputMove(x, y);
+        return;
+      }
+      if (id === second.id) {
+        second.x = x;
+        second.y = y;
+      } else if (id === owner) {
+        this.lastPointerX = x;
+        this.lastPointerY = y;
+      } else return;
+      const pair = this.activePoke?.pair;
+      if (pair) pair.amount = pinchAmount(second.dx, second.dy, second.x - this.lastPointerX, second.y - this.lastPointerY);
+    };
+    const end = (cancel: boolean, id: number | null = owner, x?: number, y?: number) => {
+      if (owner === null || (id !== owner && id !== second?.id)) return;
+      if (second && !cancel) {
+        if (id === owner) {
+          owner = second.id;
+          this.lastPointerX = second.x;
+          this.lastPointerY = second.y;
+        }
+        second = null;
+        this.activePoke = null;
+        const hit = this.raycastSquishy(this.lastPointerX, this.lastPointerY);
+        if (hit) this.beginContact(this.lastPointerX, this.lastPointerY, hit, true);
+        this.afterPinch = true;
+        return;
+      }
       owner = null;
+      second = null;
+      if (!cancel && x !== undefined && y !== undefined) {
+        this.canvasUI?.movePress(x, y);
+        if (this.gesture && (x !== this.lastPointerX || y !== this.lastPointerY)) this.handleInputMove(x, y);
+      }
       if (this.canvasUI?.endPress(cancel)) this.audio.playUiTap();
       if (!this.pointerDown) return;
       if (cancel) this.activePoke = null;
-      this.handleInputEnd();
+      this.handleInputEnd(cancel);
     };
+    this.cancelInput = () => end(true);
     if (wx?.onTouchStart) {
       wx.onTouchStart(ev => {
-        const pt = ev.changedTouches?.[0] ?? ev.touches?.[0];
-        if (pt) start(pt.identifier ?? 0, pt.clientX, pt.clientY);
+        for (const pt of ev.changedTouches ?? ev.touches ?? []) start(pt.identifier ?? 0, pt.clientX, pt.clientY);
       });
       wx.onTouchMove?.(ev => {
-        const pt = (ev.changedTouches ?? ev.touches).find(t => (t.identifier ?? 0) === owner);
-        if (pt) this.handleInputMove(pt.clientX, pt.clientY);
+        for (const pt of ev.changedTouches ?? ev.touches ?? []) move(pt.identifier ?? 0, pt.clientX, pt.clientY);
       });
       wx.onTouchEnd?.(ev => {
-        const pt = ev?.changedTouches?.find(t => (t.identifier ?? 0) === owner);
-        if (!pt && (ev?.changedTouches?.length || ev?.touches?.length)) return;
-        if (pt) this.canvasUI?.movePress(pt.clientX, pt.clientY);
-        end(false);
+        if (!ev?.changedTouches?.length && !ev?.touches?.length) end(false);
+        else for (const pt of ev.changedTouches ?? []) end(false, pt.identifier ?? 0, pt.clientX, pt.clientY);
       });
       wx.onTouchCancel?.(ev => {
-        if (!ev?.changedTouches?.length || ev.changedTouches.some(t => (t.identifier ?? 0) === owner)) end(true);
+        if (!ev?.changedTouches?.length) end(true);
+        else for (const pt of ev.changedTouches) end(true, pt.identifier ?? 0);
       });
-      wx.onHide?.(() => end(true));
+      wx.onHide?.(this.cancelInput);
       return;
     }
 
@@ -1532,17 +1572,9 @@ export class SquishyWorkshopApp {
       this.canvas.setPointerCapture?.(e.pointerId);
       start(e.pointerId, e.clientX, e.clientY);
     });
-    window.addEventListener('pointermove', (e: PointerEvent) => {
-      if (owner === e.pointerId) this.handleInputMove(e.clientX, e.clientY);
-    });
-    window.addEventListener('pointerup', e => {
-      if (owner !== e.pointerId) return;
-      this.canvasUI?.movePress(e.clientX, e.clientY);
-      end(false);
-    });
-    window.addEventListener('pointercancel', e => {
-      if (owner === e.pointerId) end(true);
-    });
+    window.addEventListener('pointermove', e => move(e.pointerId, e.clientX, e.clientY));
+    window.addEventListener('pointerup', e => end(false, e.pointerId, e.clientX, e.clientY));
+    window.addEventListener('pointercancel', e => end(true, e.pointerId));
     window.addEventListener('blur', () => end(true));
     this.canvas.addEventListener(
       'wheel',
@@ -1583,7 +1615,7 @@ export class SquishyWorkshopApp {
       const hit = this.raycastSquishy(clientX, clientY);
       if (hit && this.packageStyle === 'opp_zip') {
         this.audio.playBagCrinkle(panX);
-        this.startLiveTactilePoke(hit, panX, 'hold', matAudioKind);
+        this.startLiveTactilePoke(hit, panX, matAudioKind);
         return;
       }
       this.isOrbitDragging = true;
@@ -1607,7 +1639,7 @@ export class SquishyWorkshopApp {
         this.audio.playSquishPress(panX, 'jelly');
       } else {
         const hit = this.raycastSquishy(clientX, clientY);
-        if (hit) this.startLiveTactilePoke(hit, panX, 'hold', matAudioKind);
+        if (hit) this.startLiveTactilePoke(hit, panX, matAudioKind);
         else this.isOrbitDragging = true;
       }
       return;
@@ -1684,88 +1716,79 @@ export class SquishyWorkshopApp {
         return;
       }
       this.stirStickTarget.copy(hit.point).add(new THREE.Vector3(0, 0.14, 0));
-      this.startLiveTactilePoke(hit, panX, 'hold', matAudioKind);
+      this.startLiveTactilePoke(hit, panX, matAudioKind);
       return;
     }
 
     // 6. PLAY OR SQUEEZE
     const isTactileMode = this.tab === 'play' || (this.tab === 'make' && this.makeStep === 'squeeze');
     if (isTactileMode) {
-      if (this.playGesture === 'turn' && this.tab === 'play') {
-        this.isOrbitDragging = true;
-        return;
-      }
       if (!hit) {
         this.isOrbitDragging = true;
         return;
       }
-      const mode = this.tab === 'make' ? 'hold' : (this.playGesture === 'turn' ? 'hold' : this.playGesture);
-      this.startLiveTactilePoke(hit, panX, mode, matAudioKind);
+      this.beginContact(clientX, clientY, hit);
       return;
     }
 
     if (hit) {
-      this.startLiveTactilePoke(hit, panX, 'hold', matAudioKind);
+      this.startLiveTactilePoke(hit, panX, matAudioKind);
       return;
     }
     this.isOrbitDragging = true;
   }
 
-  private startLiveTactilePoke(
-    hit: THREE.Intersection,
-    panX: number,
-    mode: 'hold' | 'tap' | 'stretch' | 'rub',
-    matAudioKind: MaterialAudioKind,
-  ): void {
+  private beginContact(x: number, y: number, hit: THREE.Intersection, silent = false): void {
+    this.gesture = new TouchGesture(x, y, performance.now());
+    this.stretchStartLocal.copy(this.getRestPointFromHit(hit));
+    this.stretchAnchorWorld.copy(hit.point);
+    const normal = this.camera.getWorldDirection(new THREE.Vector3()).negate();
+    this.stretchPlane.setFromNormalAndCoplanarPoint(normal, hit.point);
+    this.activePoke = {
+      mode: 'tap', localPoint: this.stretchStartLocal.clone(), inwardDir: this.computeInwardDirection(hit),
+      radius: .38, depth: .13, holdDuration: 0,
+    };
+    if (!silent) this.audio.playSquishPress(x / this.viewW * 2 - 1, this.getEffectiveAudioKind());
+  }
+
+  private updateContact(x: number, y: number, dx: number, dy: number): void {
+    const gesture = this.gesture!;
+    const poke = this.activePoke!;
+    const hit = this.raycastSquishy(x, y);
+    const mode = gesture.move(x, y, performance.now(), !hit);
+    if (mode === 'stretch') {
+      const target = this.raycaster.ray.intersectPlane(this.stretchPlane, this.tmpV1);
+      if (!target) return;
+      if (poke.mode !== 'stretch') {
+        poke.mode = 'stretch';
+        poke.radius = .68;
+        poke.localPoint.copy(this.stretchStartLocal);
+        poke.pullVector = new THREE.Vector3();
+      }
+      poke.pullVector!.copy(target).sub(this.stretchAnchorWorld)
+        .applyQuaternion(this.squishyRig.quaternion.clone().invert()).clampLength(0, .78);
+      return;
+    }
+    if (mode === 'tap' || mode === 'hold') return;
+    poke.mode = mode;
+    poke.radius = .48;
+    poke.depth = mode === 'rub' ? .36 : .24;
+    if (!hit) return;
+    poke.localPoint.lerp(this.getRestPointFromHit(hit), .72);
+    poke.inwardDir.copy(this.computeInwardDirection(hit));
+    if (mode === 'rub') poke.rubDistance = (poke.rubDistance ?? 0) + Math.hypot(dx, dy);
+    this.softBody.applyInertialSway(THREE.MathUtils.clamp(dx * .009, -.3, .3), THREE.MathUtils.clamp(dy * .007, -.3, .3));
+  }
+
+  private startLiveTactilePoke(hit: THREE.Intersection, panX: number, matAudioKind: MaterialAudioKind): void {
     const localPt = this.getRestPointFromHit(hit);
     const inward = this.computeInwardDirection(hit);
-
-    if (mode === 'tap') {
-      this.softBody.applyTapImpulse(localPt, inward, 4.8, 0.50);
-      this.softBody.applyGlobalBounce(0.55, -inward.x * 0.4, -inward.z * 0.4);
-      this.audio.playSquishPress(panX, matAudioKind);
-      this.activePoke = {
-        localPoint: localPt,
-        inwardDir: inward,
-        radius: 0.48,
-        depth: 0.34,
-        mode: 'tap',
-        holdDuration: 0,
-      };
-      const tap = this.activePoke;
-      setTimeout(() => {
-        if (this.activePoke === tap) this.activePoke = null;
-      }, 70);
-      this.audio.triggerHaptic('medium');
-    } else if (mode === 'stretch') {
-      this.stretchStartLocal.copy(localPt);
-      this.stretchAnchorWorld.copy(hit.point);
-      const camDir = new THREE.Vector3();
-      this.camera.getWorldDirection(camDir);
-      this.stretchPlane.setFromNormalAndCoplanarPoint(camDir.negate(), this.stretchAnchorWorld);
-      this.audio.playSquishPress(panX, matAudioKind);
-      this.activePoke = {
-        localPoint: localPt,
-        inwardDir: inward,
-        radius: 0.68,
-        depth: 0,
-        pullVector: new THREE.Vector3(),
-        mode: 'stretch',
-        holdDuration: 0,
-      };
-    } else {
-      this.softBody.applyTapImpulse(localPt, inward, 2.8, 0.58);
-      this.softBody.applyGlobalBounce(0.32, (localPt.x / 1.1) * 0.3, (localPt.z / 0.5) * 0.25);
-      this.audio.playSquishPress(panX, matAudioKind);
-      this.activePoke = {
-        localPoint: localPt,
-        inwardDir: inward,
-        radius: mode === 'rub' ? 0.48 : 0.68,
-        depth: mode === 'rub' ? 0.36 : 0.58,
-        mode,
-        holdDuration: 0,
-      };
-    }
+    this.softBody.applyTapImpulse(localPt, inward, 2.8, 0.58);
+    this.softBody.applyGlobalBounce(0.32, (localPt.x / 1.1) * 0.3, (localPt.z / 0.5) * 0.25);
+    this.audio.playSquishPress(panX, matAudioKind);
+    this.activePoke = {
+      localPoint: localPt, inwardDir: inward, radius: .68, depth: .58, mode: 'hold', holdDuration: 0,
+    };
   }
 
   private patFlockAtHit(hit: THREE.Intersection, panX: number, amount: number): void {
@@ -1864,39 +1887,34 @@ export class SquishyWorkshopApp {
       return;
     }
 
-    // Play / Squeeze / Bag-Squish dragging
-    if (this.activePoke) {
-      if (this.activePoke.mode === 'stretch' && this.activePoke.pullVector) {
-        const rect =
-          typeof this.canvas.getBoundingClientRect === 'function'
-            ? this.canvas.getBoundingClientRect()
-            : { left: 0, top: 0, width: this.viewW, height: this.viewH };
-        this.pointerNDC.x = ((clientX - rect.left) / (rect.width || this.viewW)) * 2 - 1;
-        this.pointerNDC.y = -((clientY - rect.top) / (rect.height || this.viewH)) * 2 + 1;
-        this.raycaster.setFromCamera(this.pointerNDC, this.camera);
-        const worldTarget = new THREE.Vector3();
-        if (this.raycaster.ray.intersectPlane(this.stretchPlane, worldTarget)) {
-          const worldDelta = worldTarget.sub(this.stretchAnchorWorld);
-          const invQ = this.squishyRig.quaternion.clone().invert();
-          worldDelta.applyQuaternion(invQ);
-          if (worldDelta.length() > 0.78) worldDelta.setLength(0.78);
-          this.activePoke.pullVector.copy(worldDelta);
-        }
-      } else if (this.activePoke.mode === 'hold' || this.activePoke.mode === 'rub') {
-        const hit = this.raycastSquishy(clientX, clientY);
-        if (hit) {
-          const nextPt = this.getRestPointFromHit(hit);
-          this.activePoke.localPoint.lerp(nextPt, 0.55);
-          this.activePoke.inwardDir.copy(this.computeInwardDirection(hit));
-          this.softBody.applyInertialSway(dx * 0.012, dy * 0.008);
-        }
+    if (this.gesture && this.activePoke) {
+      this.updateContact(clientX, clientY, dx, dy);
+      return;
+    }
+    if (this.activePoke?.mode === 'hold') {
+      const hit = this.raycastSquishy(clientX, clientY);
+      if (hit) {
+        this.activePoke.localPoint.lerp(this.getRestPointFromHit(hit), .55);
+        this.activePoke.inwardDir.copy(this.computeInwardDirection(hit));
+        this.softBody.applyInertialSway(dx * .012, dy * .008);
       }
     }
   }
 
-  private handleInputEnd(): void {
+  private handleInputEnd(cancel: boolean): void {
     const heldMs = performance.now() - this.pointerDownTime;
-    const wasQuickTap = this.pointerDown && heldMs < 180 && this.pointerMovedDist < 12;
+    const dx = this.lastPointerX - this.pointerDownX, dy = this.lastPointerY - this.pointerDownY;
+    if (!cancel && this.isOrbitDragging && (this.tab === 'play' || (this.tab === 'make' && this.makeStep === 'squeeze')) &&
+      heldMs < 400 && Math.abs(dy) > this.viewH * .14 && Math.abs(dy) > Math.abs(dx) * 4) {
+      this.targetCamPitch = .48;
+      this.flipSquishy();
+    }
+    const wasQuickTap = this.gesture
+      ? this.gesture.tick(performance.now()) === 'tap'
+      : this.pointerDown && heldMs < 180 && this.pointerMovedDist < 12;
+    if (this.afterPinch && wasQuickTap) this.activePoke = null;
+    this.afterPinch = false;
+    this.gesture = null;
 
     this.pointerDown = false;
     this.canvasUI?.setInteracting(false);
@@ -1912,7 +1930,11 @@ export class SquishyWorkshopApp {
     const matAudioKind = this.getEffectiveAudioKind();
     const skin = this.getSkinPreset();
 
-    if (this.activePoke?.mode === 'stretch' && this.activePoke.pullVector) {
+    if (this.activePoke?.mode === 'tap' && wasQuickTap) {
+      this.softBody.applyTapImpulse(this.activePoke.localPoint, this.activePoke.inwardDir, 4.6, .48);
+      this.softBody.applyGlobalBounce(.46);
+      this.audio.triggerHaptic('light');
+    } else if (this.activePoke?.mode === 'stretch' && this.activePoke.pullVector) {
       const pullLen = this.activePoke.pullVector.length();
       if (pullLen > 0.16) {
         this.softBody.applyTapImpulse(
@@ -2037,10 +2059,14 @@ export class SquishyWorkshopApp {
 
     // 3. Soft-body physics + Crispy Shell Cracking + Molten Lava Bursting!
     if (this.activePoke) {
+      if (this.gesture?.tick(performance.now()) === 'hold' && this.activePoke.mode === 'tap') {
+        this.activePoke.mode = 'hold';
+        this.activePoke.holdDuration = 0;
+      }
       this.activePoke.holdDuration += dt;
       if (this.activePoke.mode === 'hold') {
         const pressure = 1 - Math.exp(-this.activePoke.holdDuration * 7);
-        this.activePoke.depth = 0.29 + pressure * 0.33;
+        this.activePoke.depth = this.gesture ? .13 + pressure * .49 : .29 + pressure * .33;
         this.activePoke.radius = 0.46 + pressure * 0.22;
       }
     }
@@ -2074,25 +2100,16 @@ export class SquishyWorkshopApp {
           useLayer2,
         );
 
-        // LAVA BURST ON CRUST BREAKTHROUGH / CRACKING!
-        if (canOozeNow) {
-          const now = performance.now();
-          if (feedback.shellBreakthrough || now - this.lastLavaBurstTime > 210) {
-            this.lastLavaBurstTime = now;
-            if (
-              this.lavaSystem.emitBurst(
-                feedback.crackWorldPoint,
-                feedback.crackWorldNormal,
-                feedback.shellBreakthrough ? 1.0 : 0.55,
-                this.softBody.meshData.halfExtents,
-              )
-            ) {
-              this.audio.playLavaOoze(panX);
-            }
-          }
+        // Hairline cracks alone never release filling.
+        if (canOozeNow && feedback.shellBreakthrough) {
+          this.lastLavaBurstTime = performance.now();
+          if (this.lavaSystem.emitBurst(feedback.crackWorldPoint, feedback.crackWorldNormal, 1,
+            this.softBody.meshData.halfExtents)) this.audio.playLavaOoze(panX);
         }
       }
-    } else if (canOozeNow && this.activePoke && this.activePoke.holdDuration > 0.14) {
+    }
+    // Continuing pressure can shed flakes on the same frame as a liquid pulse.
+    if (canOozeNow && !feedback.shellBreakthrough && this.activePoke?.mode === 'hold' && this.activePoke.holdDuration > 0.14) {
       // Bare, flocked, or already-cracked lava squishy oozes rich liquid continuously while squeezed firmly!
       const [hx, hy, hz] = this.softBody.meshData.halfExtents;
       const dir = this.tmpV3
@@ -2103,7 +2120,7 @@ export class SquishyWorkshopApp {
         )
         .normalize();
       const loc = this.surfaceState.sampleAtDir(dir);
-      const isOpen = loc.coat < 0.22 || loc.crack > 0.16;
+      const isOpen = loc.coat < .14 || loc.crack >= .78;
       const now = performance.now();
       if (isOpen && now - this.lastLavaBurstTime > 230) {
         this.lastLavaBurstTime = now;
@@ -2540,7 +2557,6 @@ export class SquishyWorkshopApp {
       activeToppingId: this.activeToppingId,
       activeNozzleId: this.activeNozzleId,
       activeCreamColorId: this.activeCreamColorId,
-      playGesture: this.playGesture,
       fillingCounts,
       pourPercent: Math.round(this.pourProgress * 100),
       mixPercent: Math.round(Math.min(1, Math.max(this.mixProgress, this.surfaceState.averageSwirl * 1.45)) * 100),
@@ -2570,6 +2586,7 @@ export class SquishyWorkshopApp {
   }
 
   public dispose(): void {
+    this.cancelInput?.();
     cancelAnimationFrame(this.rafId);
     this.refractRT.dispose();
     this.fingerHalo.geometry.dispose();

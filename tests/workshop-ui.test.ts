@@ -6,7 +6,7 @@ import type { SquishyWorkshopApp, WorkshopSnapshot } from '../src/workshop/Squis
 function snapshot(state: Partial<WorkshopSnapshot>): WorkshopSnapshot {
   return {
     tab: 'make', makeStep: 'mold', shapeId: 'rice_cake', pourPercent: 34,
-    playGesture: 'hold', coatPercent: 0, crackPercent: 0, shop: {}, saleValuation: {}, shelf: [],
+    coatPercent: 0, crackPercent: 0, shop: {}, saleValuation: {}, shelf: [],
     ...state,
   } as WorkshopSnapshot;
 }
@@ -19,6 +19,7 @@ function mount() {
     clearRect: () => labels.clear(),
     fillText: (text: string, x: number, y: number) => labels.set(text, [x, y]),
     createRadialGradient: () => ({ addColorStop: noop }),
+    createLinearGradient: () => ({ addColorStop: noop }),
   },
     { get: (obj, key) => Reflect.get(obj, key) ?? noop });
   vi.stubGlobal('wx', {
@@ -27,7 +28,7 @@ function mount() {
     getWindowInfo: () => ({ windowWidth: 375, windowHeight: 667, safeArea: { top: 20, bottom: 667 } }),
   });
   const app = {
-    setTab: vi.fn(), setPlayGesture: vi.fn(), setMakeStep: vi.fn(), flipSquishy: vi.fn(),
+    setTab: vi.fn(), setMakeStep: vi.fn(), flipSquishy: vi.fn(),
     setShape: vi.fn(), hasDecorations: vi.fn(() => true), setWaxSubMode: vi.fn(),
   };
   const ui = new WeChatCanvasUI(app as unknown as SquishyWorkshopApp);
@@ -54,7 +55,7 @@ describe('微信工作台', () => {
     expect(app.setWaxSubMode).toHaveBeenCalledWith('dry');
     ui.render(snapshot({ makeStep: 'finish', finishRoute: 'wax', waxSubMode: 'dry' }));
     expect(tap(180, 510)).toBe(false);
-    tap(270, 574);
+    tap(45, 594);
     expect(app.setWaxSubMode).toHaveBeenLastCalledWith('dip');
     ui.dispose();
   });
@@ -62,13 +63,13 @@ describe('微信工作台', () => {
   it('取消或点击遮罩不会跳步，面板内空白也不会触发灌胶', () => {
     const { app, ui, tap, choose } = mount();
     ui.render(snapshot({}));
-    tap(60, 88);
+    choose('长按倒胶');
     expect(tap(120, 206)).toBe(true);
     choose('埋料', true);
     tap(80, 90);
     expect(app.setMakeStep).not.toHaveBeenCalled();
     expect(tap(190, 320)).toBe(false);
-    tap(60, 88);
+    choose('长按倒胶');
     choose('埋料');
     expect(app.setMakeStep).toHaveBeenCalledWith('fill');
     ui.dispose();
@@ -77,26 +78,24 @@ describe('微信工作台', () => {
   it('换模时已有的装饰受确认框保护', () => {
     const { app, ui, tap, choose } = mount();
     ui.render(snapshot({}));
-    tap(120, 545);
+    tap(100, 594);
     choose('取消');
     expect(app.setShape).not.toHaveBeenCalled();
-    tap(120, 545);
+    tap(100, 594);
     choose('确认替换');
     expect(app.setShape).toHaveBeenCalledExactlyOnceWith('loaf');
     ui.dispose();
   });
 
-  it('按住时收起把玩栏，恢复后可以再次翻底和切换工具', () => {
+  it('把玩直接接收触摸，收起操作栏后能正确恢复翻底入口', () => {
     const { app, ui, tap, choose } = mount();
     ui.render(snapshot({ tab: 'play' }));
     ui.setInteracting(true);
     expect(tap(220, 620)).toBe(false);
     ui.setInteracting(false);
-    tap(220, 620);
+    choose('翻底');
     expect(app.flipSquishy).toHaveBeenCalledTimes(1);
-    tap(80, 620);
-    choose('拉扯');
-    expect(app.setPlayGesture).toHaveBeenCalledWith('stretch');
+    expect(() => choose('拉扯')).toThrow();
     ui.dispose();
   });
 
@@ -114,6 +113,6 @@ describe('微信工作台', () => {
     expect(playHint(show)).toContain('流心');
     expect(playHint({ ...show, coatPercent: 0 })).not.toContain('流心');
     expect(playHint({ ...show, lavaPercent: 0 })).not.toContain('流心');
-    expect(playHint({ ...show, playGesture: 'turn' })).toContain('拖动');
+    expect(playHint({ ...show, crackPercent: 100 })).not.toContain('流心');
   });
 });

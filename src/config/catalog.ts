@@ -10,7 +10,6 @@ import type {
   PackageStylePreset,
   PigmentPreset,
   PipingNozzlePreset,
-  PlayGestureId,
   ShapePreset,
   SkinPreset,
   ToppingPreset,
@@ -400,14 +399,6 @@ export const DECOR_TOOLS: DecorToolPreset[] = [
     hint: '点击或拖拽摇罐洒落立体彩糖针与珠粒',
     subHint: '揉捏时会叮咚散落桌面超解压',
   },
-];
-
-export const PLAY_GESTURES: { id: PlayGestureId; label: string; labelEn: string; icon: string }[] = [
-  { id: 'hold', label: '深捏爆浆', labelEn: 'Hold', icon: '◎' },
-  { id: 'tap', label: '轻戳Q弹', labelEn: 'Tap', icon: '◉' },
-  { id: 'stretch', label: '拉扯回弹', labelEn: 'Stretch', icon: '↔' },
-  { id: 'rub', label: '搓碎脆皮', labelEn: 'Rub', icon: '〰' },
-  { id: 'turn', label: '翻面旋转', labelEn: 'Turn', icon: '↻' },
 ];
 
 export const DEFAULT_LOOKDEV: LookDevParams = {

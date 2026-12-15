@@ -60,7 +60,17 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 const KEEP_FOR_OVERWRITE = new Set(['game.json', 'project.config.json', 'game.js']);
 for (const entry of fs.readdirSync(OUT_DIR)) {
   if (KEEP_FOR_OVERWRITE.has(entry)) continue;
-  fs.rmSync(path.join(OUT_DIR, entry), { recursive: true, force: true });
+  const target = path.join(OUT_DIR, entry);
+  // DevTools watches game.json during rebuilds. Keep its referenced entry
+  // continuously available, while still removing stale models and other files.
+  if (target === SUBPKG_MODELS_DIR && fs.lstatSync(target).isDirectory()) {
+    for (const child of fs.readdirSync(target, { withFileTypes: true })) {
+      if (child.name === 'game.js' && child.isFile()) continue;
+      fs.rmSync(path.join(target, child.name), { recursive: true, force: true });
+    }
+    continue;
+  }
+  fs.rmSync(target, { recursive: true, force: true });
 }
 
 console.log('[build-wechat] Step 2/4: Typecheck + Vite WeChat IIFE bundle...');

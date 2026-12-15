@@ -9,7 +9,6 @@ import {
   PACKAGE_STYLES,
   PIGMENT_PRESETS,
   PIPING_NOZZLES,
-  PLAY_GESTURES,
   SHAPE_PRESETS,
   SKIN_PRESETS,
   TOPPING_PRESETS,
@@ -84,7 +83,6 @@ export class WorkshopUI {
       tp: snap.activeToppingId,
       nz: snap.activeNozzleId,
       cc: snap.activeCreamColorId,
-      pg: snap.playGesture,
       fc: snap.fillingCounts,
       pr: snap.pourPercent,
       mx: snap.mixPercent,
@@ -277,7 +275,7 @@ export class WorkshopUI {
     } else if (snap.tab === 'make') {
       this.renderMakeBottomDock(dock, snap);
     } else {
-      this.renderPlayBottomDock(dock, snap);
+      this.renderPlayBottomDock(dock);
     }
     this.root.appendChild(dock);
   }
@@ -619,17 +617,13 @@ export class WorkshopUI {
     dock.appendChild(wrap);
   }
 
-  private renderPlayBottomDock(dock: HTMLElement, snap: WorkshopSnapshot): void {
+  private renderPlayBottomDock(dock: HTMLElement): void {
     const bar = document.createElement('div');
     bar.className = 'play-pill-bar';
 
-    for (const g of PLAY_GESTURES) {
-      const btn = document.createElement('button');
-      btn.className = `gesture-btn${snap.playGesture === g.id ? ' active' : ''}`;
-      btn.innerHTML = `<span class="g-icon">${g.icon}</span><span class="g-label">${g.label}</span>`;
-      btn.onclick = () => this.app.setPlayGesture(g.id);
-      bar.appendChild(btn);
-    }
+    const guide = document.createElement('span');
+    guide.textContent = '轻戳回弹 · 长按深捏 · 滑动揉搓 · 向外拉伸';
+    bar.appendChild(guide);
 
     const flipBtn = document.createElement('button');
     flipBtn.className = 'gesture-btn';

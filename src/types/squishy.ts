@@ -99,8 +99,6 @@ export type DecorToolId =
   | 'tweezers'
   | 'sprinkle_shaker';
 
-export type PlayGestureId = 'hold' | 'tap' | 'stretch' | 'rub' | 'turn';
-
 export interface ShapePreset {
   id: ShapeId;
   label: string;

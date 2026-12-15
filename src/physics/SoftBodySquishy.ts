@@ -15,7 +15,9 @@ export interface ActivePoke {
   /** Optional stretch pull vector (for Stretch gesture) */
   pullVector?: THREE.Vector3;
   /** Mode for tactile shaping */
-  mode: 'hold' | 'tap' | 'stretch' | 'rub';
+  mode: 'hold' | 'tap' | 'stretch' | 'drag' | 'rub' | 'pair';
+  rubDistance?: number;
+  pair?: { other: THREE.Vector3; amount: number };
   /** Time held in seconds (used for two-stage crispy shell yield!) */
   holdDuration: number;
 }
@@ -75,7 +77,7 @@ export class SoftBodySquishy {
 
   // Accumulated local pressure before two-stage breakthrough snap
   private storedShellStress = 0;
-  private lastBreakthroughCooldown = 0;
+  private readonly stressDirection = new THREE.Vector3();
 
   // Reusable math scratch objects (zero GC in 60fps loop)
   private readonly tmpDir = new THREE.Vector3();
@@ -220,7 +222,7 @@ export class SoftBodySquishy {
     const { restPositions, halfExtents, neighborOffsets, neighborIndices, vertexCount } = this.meshData;
     const [hx, hy, hz] = halfExtents;
 
-    this.lastBreakthroughCooldown = Math.max(0, this.lastBreakthroughCooldown - clampedDt);
+    if (activePoke?.mode !== 'hold') this.storedShellStress = 0;
 
     let newlyCracked = 0;
     let shellBreakthrough = false;
@@ -239,10 +241,12 @@ export class SoftBodySquishy {
         .normalize();
 
       const localState = surfaceState.sampleAtDir(this.tmpDir);
-      const intactShell = localState.coat * (0.25 + 0.75 * localState.dry) * (1 - localState.crack);
-
       if (activePoke.mode === 'hold') {
-        if (intactShell > 0.22 && this.storedShellStress < this.shellYieldStrength) {
+        if (this.stressDirection.dot(this.tmpDir) < .94 || activePoke.holdDuration <= clampedDt) {
+          this.storedShellStress = 0;
+          this.stressDirection.copy(this.tmpDir);
+        }
+        if (localState.dry >= .45 && localState.coat >= .2 && localState.crack < .78) {
           // Stage 1: Tactile shell tension + localized hairline spiderweb right under fingertip (~0.26s)
           effectiveDepthScale = 0.42 + 0.36 * (this.storedShellStress / Math.max(0.05, this.shellYieldStrength));
           const stressAdd = clampedDt * (1.45 + activePoke.holdDuration * 1.65);
@@ -257,21 +261,20 @@ export class SoftBodySquishy {
           );
           newlyCracked += pre.deltaCrack * 2.4 + pre.newlyShatteredRatio * 1.5;
 
-          if (this.storedShellStress >= this.shellYieldStrength && this.lastBreakthroughCooldown <= 0) {
+          if (this.storedShellStress >= this.shellYieldStrength) {
             // Stage 2: Crisp THUMB-SIZED breakthrough (~5-7% per press -> 12-15 delicious crunches per loaf!)
             shellBreakthrough = true;
-            this.lastBreakthroughCooldown = 0.34;
             this.storedShellStress = 0;
             const burst = surfaceState.applyCrackStress(
               this.tmpDir,
               0.84,
-              0.68 * this.brittleness,
+              1.1 / (.16 + .84 * localState.dry * this.brittleness),
               this.brittleness,
             );
             newlyCracked += burst.deltaCrack * 8.0 + burst.newlyShatteredRatio * 6.5 + 0.14;
             this.applyTapImpulse(activePoke.localPoint, activePoke.inwardDir, 4.2, activePoke.radius * 1.25);
           }
-        } else {
+        } else if (localState.crack >= .78) {
           // Stage 3: Plush deep Q-弹 squish + gentle fingertip-guided crumbling ONLY where thumb moves!
           effectiveDepthScale = 1.15;
           const spread = surfaceState.applyCrackStress(
@@ -282,18 +285,18 @@ export class SoftBodySquishy {
           );
           newlyCracked += spread.deltaCrack * 5.2 + spread.newlyShatteredRatio * 4.5;
         }
-      } else if (activePoke.mode === 'rub') {
+      } else if (activePoke.mode === 'rub' && activePoke.rubDistance && localState.dry >= .45) {
         effectiveDepthScale = 0.78;
         const rubCrack = surfaceState.applyCrackStress(
           this.tmpDir,
           0.88,
-          clampedDt * 1.15 * this.brittleness,
+          Math.min(.6, activePoke.rubDistance * .007) * this.brittleness,
           this.brittleness,
         );
         newlyCracked += rubCrack.deltaCrack * 6.0 + rubCrack.newlyShatteredRatio * 5.0;
       } else if (activePoke.mode === 'stretch' && activePoke.pullVector) {
         const pullMag = activePoke.pullVector.length();
-        if (pullMag > 0.12) {
+        if (pullMag > 0.12 && localState.dry >= .45) {
           const tear = surfaceState.applyCrackStress(
             this.tmpDir,
             0.82,
@@ -302,16 +305,8 @@ export class SoftBodySquishy {
           );
           newlyCracked += tear.deltaCrack * 4.8 + tear.newlyShatteredRatio * 4.0;
         }
-      } else if (activePoke.mode === 'tap') {
-        // Crème-brûlée fingertip tap: tight localized spiderweb & 1-2 crisp flakes (~2% per tap!)
-        const tapCrack = surfaceState.applyCrackStress(
-          this.tmpDir,
-          0.91,
-          0.38 * this.brittleness,
-          this.brittleness,
-        );
-        newlyCracked += tapCrack.deltaCrack * 5.5 + tapCrack.newlyShatteredRatio * 4.5;
       }
+      activePoke.rubDistance = 0;
 
       if (newlyCracked > 0.0025 || shellBreakthrough) {
         this.tmpCrackPt.copy(activePoke.localPoint).applyMatrix4(meshMatrixWorld);
@@ -323,15 +318,13 @@ export class SoftBodySquishy {
         crackWorldPoint = this.tmpCrackPt;
         crackWorldNormal = this.tmpCrackNorm;
       }
-    } else {
-      this.storedShellStress = Math.max(0, this.storedShellStress - clampedDt * 2.4);
     }
 
     // 1.5 Step Whole-Body Spring Modes (wild 4-oscillation jelly wobble vs 3.5-second slow-rebound butter!)
     const targetSquash = activePoke
       ? activePoke.mode === 'stretch' && activePoke.pullVector
         ? Math.min(0.26, activePoke.pullVector.y * 0.45)
-        : -0.14 * effectiveDepthScale
+        : -0.14 * effectiveDepthScale * Math.min(1, activePoke.depth / .35)
       : this.globalPlasticY;
     const targetShearX = activePoke
       ? activePoke.mode === 'stretch' && activePoke.pullVector
@@ -396,7 +389,15 @@ export class SoftBodySquishy {
           const d2 = dx * dx + dy * dy + dz * dz;
           const R = activePoke.radius;
 
-          if (activePoke.mode === 'stretch' && activePoke.pullVector) {
+          if (activePoke.mode === 'pair' && activePoke.pair) {
+            const { other, amount } = activePoke.pair;
+            const ox = rx - other.x, oy = ry - other.y, oz = rz - other.z;
+            const near = Math.exp(-d2 / .48), far = Math.exp(-(ox * ox + oy * oy + oz * oz) / .48);
+            const pull = (far - near) * amount * .5;
+            targetX += (other.x - px) * pull;
+            targetZ += (other.z - pz) * pull;
+            targetY += (other.y - py) * pull - amount * (ry / (hy * 2)) * .26 - .07 * (near + far);
+          } else if (activePoke.mode === 'stretch' && activePoke.pullVector) {
             // Pull & elongate smoothly with volume-preserving lateral thinning (necking)
             const pull = activePoke.pullVector;
             const pullLen = pull.length();
