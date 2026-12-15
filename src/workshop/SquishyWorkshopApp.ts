@@ -18,6 +18,7 @@ import {
   getWx,
   isWeChatRuntime,
   markBootRendered,
+  refractionSize,
   storageGet,
   storageSet,
 } from '../platform/wxRuntime';
@@ -202,6 +203,9 @@ export class SquishyWorkshopApp {
   private readonly shellMesh: THREE.Mesh;
   private readonly charmsGroup = new THREE.Group();
   private readonly toppingsGroup = new THREE.Group();
+  private shadowDirty = true;
+  private readonly lastShadowTransform = new THREE.Matrix4();
+  private economyMode = false;
 
   // Studio craft & packaging stage props
   private readonly siliconeMold: SiliconeMoldProp;
@@ -350,10 +354,8 @@ export class SquishyWorkshopApp {
     this.contactShadow = new ContactShadowRig();
     this.scene.add(this.contactShadow.group);
 
-    const rtScale = isWx ? 0.65 : 0.78;
     this.refractRT = new THREE.WebGLRenderTarget(
-      Math.max(128, Math.round(this.viewW * metrics.dpr * rtScale)),
-      Math.max(128, Math.round(this.viewH * metrics.dpr * rtScale)),
+      ...refractionSize(this.viewW, this.viewH, metrics.dpr),
       {
         type: THREE.UnsignedByteType,
         format: THREE.RGBAFormat,
@@ -414,6 +416,8 @@ export class SquishyWorkshopApp {
     this.shellMesh.renderOrder = 2;
     this.coreMesh = new THREE.Mesh(this.softBody.coreGeometry, this.materialRig.coreMaterial);
     this.coreMesh.renderOrder = 3;
+    this.coreMesh.receiveShadow = true;
+    this.shellMesh.receiveShadow = true;
 
     this.squishyRig.add(this.charmsGroup);
     this.squishyRig.add(this.shellMesh);
@@ -584,7 +588,7 @@ export class SquishyWorkshopApp {
       glb.quaternion.copy(t.mesh.quaternion);
       glb.scale.copy(t.mesh.scale);
       this.toppingsGroup.remove(t.mesh);
-      this.toppingsGroup.add(glb);
+      this.attachDecoration(glb);
       t.mesh = glb;
     }
 
@@ -1079,6 +1083,7 @@ export class SquishyWorkshopApp {
     this.charms = [];
     for (const t of this.toppings) this.toppingsGroup.remove(t.mesh);
     this.toppings = [];
+    this.shadowDirty = true;
 
     this.glaze2Id = null;
     this.lavaFlavor = 'none';
@@ -1245,6 +1250,7 @@ export class SquishyWorkshopApp {
     this.drizzleManager.clear();
     for (const t of this.toppings) this.toppingsGroup.remove(t.mesh);
     this.toppings = [];
+    this.shadowDirty = true;
     this.tabletopPhysics.clear();
     this.lavaSystem.clear();
   }
@@ -1257,6 +1263,16 @@ export class SquishyWorkshopApp {
       c.restPos.z = Math.max(-hz * 0.68, Math.min(hz * 0.68, c.restPos.z));
       c.boundVert = this.softBody.findClosestVertex(c.restPos);
     }
+  }
+
+  private attachDecoration(model: THREE.Object3D): void {
+    // Tiny sprinkles skip the shadow pass. A loaded GLB replaces the temporary
+    // model through this same path, so the shadow follows the new silhouette.
+    model.traverse(child => {
+      if (child instanceof THREE.Mesh) child.castShadow = true;
+    });
+    this.toppingsGroup.add(model);
+    this.shadowDirty = true;
   }
 
   private placeCreamAtRest(
@@ -1278,7 +1294,7 @@ export class SquishyWorkshopApp {
 
     group.position.copy(restPos).addScaledVector(n, 0.015);
     group.quaternion.copy(baseQuat);
-    this.toppingsGroup.add(group);
+    this.attachDecoration(group);
 
     this.toppings.push({
       mesh: group,
@@ -1326,7 +1342,7 @@ export class SquishyWorkshopApp {
 
     group.position.copy(restPos).addScaledVector(n, radius * 0.78);
     group.quaternion.copy(baseQuat);
-    this.toppingsGroup.add(group);
+    this.attachDecoration(group);
 
     this.toppings.push({
       mesh: group,
@@ -1378,10 +1394,13 @@ export class SquishyWorkshopApp {
   }
 
   private updateCameraFramingForState(): void {
-    if (this.tab === 'play') {
-      this.targetCamYaw = 0.06;
-      this.targetCamPitch = 0.48;
-      this.targetCamDist = 4.78;
+    // The rack and wrapping station already occupy the back of the table.
+    this.envRig.setPropsVisible(this.tab === 'play' ||
+      (this.tab === 'make' && this.makeStep !== 'decorate' && this.makeStep !== 'finish'));
+    if (this.tab === 'play' || (this.tab === 'make' && this.makeStep === 'squeeze')) {
+      this.targetCamYaw = -.30;
+      this.targetCamPitch = .67;
+      this.targetCamDist = 4.43;
       this.targetCamLook.set(0, this.softBody.meshData.halfExtents[1], 0);
       return;
     }
@@ -1395,21 +1414,21 @@ export class SquishyWorkshopApp {
 
     switch (this.makeStep) {
       case 'mold':
-        this.targetCamYaw = 0.12;
-        this.targetCamPitch = 0.61;
+        this.targetCamYaw = -.17;
+        this.targetCamPitch = .69;
         this.targetCamDist = 5.35;
         this.targetCamLook.set(0, Math.max(0.70, this.softBody.meshData.halfExtents[1] + 0.28), 0);
         break;
       case 'mix':
-        this.targetCamYaw = 0.10;
-        this.targetCamPitch = 0.69;
+        this.targetCamYaw = -.16;
+        this.targetCamPitch = .73;
         this.targetCamDist = 5.32;
         this.targetCamLook.set(0, 0.48, 0);
         break;
       case 'fill':
       case 'demold':
-        this.targetCamYaw = 0.14;
-        this.targetCamPitch = 0.48;
+        this.targetCamYaw = -.16;
+        this.targetCamPitch = .61;
         this.targetCamDist = 5.32;
         this.targetCamLook.set(0, 0.48, 0);
         break;
@@ -1432,16 +1451,10 @@ export class SquishyWorkshopApp {
         }
         break;
       case 'decorate':
-        this.targetCamYaw = 0.0;
-        this.targetCamPitch = 0.48;
+        this.targetCamYaw = -.12;
+        this.targetCamPitch = .52;
         this.targetCamDist = 5.15;
         this.targetCamLook.set(0, 0.60, 0);
-        break;
-      case 'squeeze':
-        this.targetCamYaw = 0.06;
-        this.targetCamPitch = 0.44;
-        this.targetCamDist = 4.78;
-        this.targetCamLook.set(0, 0.42, 0);
         break;
     }
   }
@@ -1466,6 +1479,25 @@ export class SquishyWorkshopApp {
     }
     return this.squishyRig.worldToLocal(hit.point.clone());
   }
+
+  private readonly resizeView = (): void => {
+    this.cancelInput?.();
+    const m = getViewportMetrics(this.economyMode);
+    this.viewW = m.width;
+    this.viewH = m.height;
+    this.camera.aspect = m.width / Math.max(1, m.height);
+    this.camera.updateProjectionMatrix();
+    this.renderer.setDrawingBufferSize(m.width, m.height, m.dpr);
+    if (!isWeChatRuntime()) this.renderer.setSize(m.width, m.height);
+    this.refractRT.setSize(...refractionSize(m.width, m.height, m.dpr));
+    this.canvasUI?.resize(m);
+  };
+
+  private readonly reduceMemory = (): void => {
+    if (this.economyMode) return;
+    this.economyMode = true;
+    this.resizeView();
+  };
 
   private bindEvents(): void {
     const wx = getWx();
@@ -1548,24 +1580,12 @@ export class SquishyWorkshopApp {
         else for (const pt of ev.changedTouches) end(true, pt.identifier ?? 0);
       });
       wx.onHide?.(this.cancelInput);
+      wx.onWindowResize?.(this.resizeView);
+      wx.onMemoryWarning?.(this.reduceMemory);
       return;
     }
 
-    const onResize = () => {
-      const m = getViewportMetrics();
-      this.viewW = m.width;
-      this.viewH = m.height;
-      this.camera.aspect = this.viewW / Math.max(1, this.viewH);
-      this.camera.updateProjectionMatrix();
-      this.renderer.setSize(this.viewW, this.viewH);
-      const rtScale = isWeChatRuntime() ? 0.65 : 0.78;
-      this.refractRT.setSize(
-        Math.max(128, Math.round(this.viewW * m.dpr * rtScale)),
-        Math.max(128, Math.round(this.viewH * m.dpr * rtScale)),
-      );
-      this.canvasUI?.resize();
-    };
-    window.addEventListener('resize', onResize);
+    window.addEventListener('resize', this.resizeView);
 
     this.canvas.addEventListener('pointerdown', (e: PointerEvent) => {
       if (e.target !== this.canvas) return;
@@ -1906,7 +1926,7 @@ export class SquishyWorkshopApp {
     const dx = this.lastPointerX - this.pointerDownX, dy = this.lastPointerY - this.pointerDownY;
     if (!cancel && this.isOrbitDragging && (this.tab === 'play' || (this.tab === 'make' && this.makeStep === 'squeeze')) &&
       heldMs < 400 && Math.abs(dy) > this.viewH * .14 && Math.abs(dy) > Math.abs(dx) * 4) {
-      this.targetCamPitch = .48;
+      this.targetCamPitch = .67;
       this.flipSquishy();
     }
     const wasQuickTap = this.gesture
@@ -2052,8 +2072,6 @@ export class SquishyWorkshopApp {
     );
     this.camera.lookAt(this.camLookTarget);
 
-    this.envRig.updateBackdropForStep(this.tab === 'make' && this.makeStep === 'decorate');
-
     // 2. Stage prop choreography
     this.updateStageProps(dt);
 
@@ -2168,6 +2186,7 @@ export class SquishyWorkshopApp {
     }
 
     // 5. Advect Surface Toppings & Multi-Nozzle Cream Flowers
+    let hasCasters = false;
     for (const t of this.toppings) {
       if (t.detached) continue;
       t.spawnAnim = Math.min(1, t.spawnAnim + dt * 6.5);
@@ -2186,12 +2205,18 @@ export class SquishyWorkshopApp {
         const worldPos = pos.clone().addScaledVector(norm, t.radius * 0.45).applyMatrix4(this.squishyRig.matrixWorld);
         const worldNorm = norm.clone().transformDirection(this.squishyRig.matrixWorld).normalize();
         this.toppingsGroup.remove(t.mesh);
+        t.mesh.traverse(child => { child.castShadow = false; });
+        this.shadowDirty = true;
         t.mesh.scale.setScalar(1);
         this.tabletopPhysics.addDetachedObject(t.mesh, worldPos, worldNorm, Math.max(0.05, t.radius), t.kind);
         continue;
       }
 
-      const surfLift = t.isProceduralCream ? 0.015 : t.radius * 0.78;
+      if (t.kind !== 'sprinkle') {
+        hasCasters = true;
+        if (t.mesh.scale.x !== ease) this.shadowDirty = true;
+      }
+      const surfLift = t.isProceduralCream ? -.013 : t.radius * .78;
       t.mesh.position.copy(pos).addScaledVector(norm, surfLift + (1 - ease) * 0.32);
       t.mesh.scale.setScalar(ease);
       this.tmpQ.setFromUnitVectors(this.upVec, norm);
@@ -2282,6 +2307,14 @@ export class SquishyWorkshopApp {
     this.lavaInjector.group.visible = prevInjVis;
     this.packagingRig.group.visible = prevPackVis;
 
+    // Refresh only in the final pass. Both offscreen passes hide some casters.
+    const moving = isDeforming || Math.abs(this.rigFlipX - this.targetRigFlipX) > .001 ||
+      !this.squishyRig.matrixWorld.equals(this.lastShadowTransform);
+    const refresh = hasCasters && moving;
+    this.lastShadowTransform.copy(this.squishyRig.matrixWorld);
+    this.coreMesh.receiveShadow = this.shellMesh.receiveShadow = hasCasters;
+    this.renderer.shadowMap.needsUpdate = this.shadowDirty || refresh;
+    this.shadowDirty = refresh; // include the first fully settled frame
     this.renderer.getDrawingBufferSize(this.drawingBufSize);
     this.materialRig.setRefractTexture(
       this.refractRT.texture,
@@ -2587,6 +2620,10 @@ export class SquishyWorkshopApp {
 
   public dispose(): void {
     this.cancelInput?.();
+    const wx = getWx();
+    wx?.offWindowResize?.(this.resizeView);
+    wx?.offMemoryWarning?.(this.reduceMemory);
+    if (!wx) window.removeEventListener('resize', this.resizeView);
     cancelAnimationFrame(this.rafId);
     this.refractRT.dispose();
     this.fingerHalo.geometry.dispose();

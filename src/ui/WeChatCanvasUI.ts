@@ -147,10 +147,10 @@ export class WeChatCanvasUI {
     return tex;
   }
 
-  public resize(): void {
-    this.metrics = getViewportMetrics();
-    const nextW = Math.max(1, Math.round(this.metrics.width * this.metrics.dpr));
-    const nextH = Math.max(1, Math.round(this.metrics.height * this.metrics.dpr));
+  public resize(metrics = getViewportMetrics()): void {
+    this.metrics = metrics;
+    const nextW = Math.max(1, Math.floor(this.metrics.width * this.metrics.dpr));
+    const nextH = Math.max(1, Math.floor(this.metrics.height * this.metrics.dpr));
     if (this.canvas.width !== nextW || this.canvas.height !== nextH) {
       this.canvas.width = nextW;
       this.canvas.height = nextH;
@@ -293,17 +293,11 @@ export class WeChatCanvasUI {
     ctx.font = `500 13px ${FONT}`;
     ctx.fillText(dialog.detail, width / 2, y + 68, w - 30);
     const bw = (w - 44) / 2;
-    ['取消', '确认替换'].forEach((label, i) => {
-      const bx = x + 16 + (bw + 12) * i;
-      this.drawSoftCard(bx, y + 104, bw, 46, 23, i ? '#bc405f' : '#fff', '#fff');
-      ctx.fillStyle = i ? '#fff' : '#50323a';
-      ctx.font = `700 15px ${FONT}`;
-      ctx.fillText(label, bx + bw / 2, y + 127);
-      this.hitRegions.push({ x: bx, y: y + 104, w: bw, h: 46, onClick: () => {
-        this.dialog = null;
-        if (i) dialog.run();
-      } });
-    });
+    this.actionButton(x + 16, y + 104, bw, '取消', () => { this.dialog = null; });
+    this.actionButton(x + 28 + bw, y + 104, bw, '确认替换', () => {
+      this.dialog = null;
+      dialog.run();
+    }, true);
   }
 
   public render(snap: WorkshopSnapshot, force = false): void {
@@ -427,9 +421,10 @@ export class WeChatCanvasUI {
     if (!img?.complete || !img.width) return;
     const ctx = this.ctx;
     ctx.save();
-    ctx.shadowColor = 'rgba(98,42,20,.28)';
-    ctx.shadowBlur = size * .1;
-    ctx.shadowOffsetY = size * .05;
+    const scale = this.metrics.dpr;
+    ctx.shadowColor = 'rgba(86,36,12,.29)';
+    ctx.shadowBlur = size * .062 * scale;
+    ctx.shadowOffsetY = size * .045 * scale;
     const x = cx - size / 2, y = cy - size / 2;
     if (typeof id === 'number') {
       const cell = img.width / 6;
@@ -438,18 +433,23 @@ export class WeChatCanvasUI {
     ctx.restore();
   }
 
-  private outlined(text: string, x: number, y: number, size: number, ink = '#66352d', width?: number): void {
+  // Light lettering over maple. Keep the shadow in screen pixels on Retina canvases.
+  private lettering(text: string, x: number, y: number, size: number, maxWidth?: number): void {
     const ctx = this.ctx;
     ctx.save();
+    ctx.shadowColor = 'rgba(68,26,17,.85)';
+    ctx.shadowOffsetY = 1.4 * this.metrics.dpr;
+    ctx.shadowBlur = 2.6 * this.metrics.dpr;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `800 ${size}px ${FONT}`;
-    ctx.strokeStyle = '#fff9e9';
+    ctx.font = `700 ${size}px ${FONT}`;
+    ctx.strokeStyle = 'rgba(97,41,22,.54)';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = size * .28;
-    ctx.strokeText(text, x, y, width ?? 500);
-    ctx.fillStyle = ink;
-    ctx.fillText(text, x, y, width ?? 500);
+    ctx.lineWidth = size * .105;
+    ctx.strokeText(text, x, y, maxWidth ?? 500);
+    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = '#fffaf0';
+    ctx.fillText(text, x, y, maxWidth ?? 500);
     ctx.restore();
   }
 
@@ -470,8 +470,8 @@ export class WeChatCanvasUI {
     this.panels.push({ x: 0, y: 0, w: W, h: top + 19 });
     if (tactile) {
       const cy = top + Math.min(90, H * .096);
-      this.outlined(this.toastText || (snap.tab === 'play' ? playHint(snap) : '做好啦，试捏一下'), W / 2, cy, 22);
-      this.outlined('滑动揉搓   ·   向外拉伸   ·   双指挤压', W / 2, cy + 29, 14, '#94503c');
+      this.lettering(this.toastText || (snap.tab === 'play' ? playHint(snap) : '做好啦，试捏一下'), W / 2, cy, 22);
+      this.lettering('滑动揉搓   ·   向外拉伸   ·   双指挤压', W / 2, cy + 29, 14);
       this.drawPlayBottomDock(snap, bottom);
     } else if (snap.tab === 'make') {
       this.drawMakeHeaderCard(snap, top);
@@ -486,10 +486,17 @@ export class WeChatCanvasUI {
   }
 
   private iconButton(x: number, y: number, art: number | string, label: string, run: () => void): void {
-    const r = { x: x - 26, y: y - 24, w: 52, h: 60 };
-    const pressed = this.pressed(r);
-    this.art(art, x, y + (pressed ? 3 : 0), pressed ? 43 : 49);
-    this.outlined(label, x, y + 28, 13);
+    const play = y > this.metrics.height / 2;
+    const width = play ? 76 : 54;
+    const r = { x: x - width / 2, y: y - (play ? 33 : 24), w: width, h: play ? 78 : 65 };
+    const down = this.pressed(r);
+    const size = play ? 67 : 55;
+    const cy = y + (down ? 2.5 : 0);
+    // Both the cap and the miniature travel down. Keep the actual hit area fixed.
+    if (art !== 9) this.art(16, x, cy, size * (down ? .94 : 1));
+    const scale = art === 9 ? 1 : .76;
+    this.art(art, x, cy - (down ? 0 : 1.5), size * scale * (down ? .91 : 1));
+    this.lettering(label, x, cy + (play ? 37 : 32), play ? 14 : 13);
     this.hitRegions.push({ ...r, onClick: run, sculpted: true });
   }
 
@@ -504,25 +511,30 @@ export class WeChatCanvasUI {
     const g = makeGuide(snap);
     const cy = top + Math.max(60, Math.min(76, H * .092));
     const cx = W / 2;
-    const titleW = Math.max(102, g.hint.length * 22);
+    const titleW = Math.max(124, g.hint.length * 22);
     const tx = cx + 35, ax = tx - titleW / 2 - 39;
-    this.art(g.art, ax, cy - 1, H < 610 ? 62 : 72);
-    this.outlined(g.hint, tx, cy + 10, 22);
+    const region = { x: ax - 32, y: cy - 30, w: titleW + 82, h: 62 };
+    const down = this.pressed(region);
+    this.ctx.save();
+    if (down) this.ctx.translate(0, 3);
+    this.art(g.art, ax, cy - 1, (H < 610 ? 62 : 72) * (down ? .92 : 1));
+    this.lettering(g.hint, tx, cy + 10, 22);
     const progress = g.percent === undefined ? '' : `  ·  ${g.percent}%`;
-    this.outlined(`${step + 1}/7  ${MAKE_STEPS[step].label}${progress}`, tx - 6, cy - 16, 13, '#984230');
-    this.dropArrow(tx + (progress ? 55 : 38), cy - 16, '#8c492d');
-    this.hitRegions.push({ x: ax - 32, y: cy - 30, w: titleW + 82, h: 62, onClick: () => { this.sheet = 'steps'; } });
+    this.lettering(`${step + 1}/7  ${MAKE_STEPS[step].label}${progress}`, tx - 6, cy - 16, 14);
+    this.dropArrow(tx + (progress ? 61 : 38), cy - 16, '#fff4dc');
+    this.ctx.restore();
+    this.hitRegions.push({ ...region, sculpted: true, onClick: () => { this.sheet = 'steps'; } });
     this.panels.push({ x: 0, y: 0, w: W, h: cy + 30 });
   }
 
   private drawPlayBottomDock(snap: WorkshopSnapshot, bottom: number): void {
     const { width: W } = this.metrics;
-    const y = bottom - 45;
+    const y = bottom - 51;
     this.iconButton(W / 2 - 102, y, 13, '翻底', () => this.app.flipSquishy());
     this.iconButton(W / 2, y, 12, '收藏', () => this.saveRecipe());
     this.iconButton(W / 2 + 102, y, 11, '打包', () => this.app.setTab('pack'));
-    if (snap.coatPercent > 10 && snap.crackPercent > 0) this.outlined(`脆皮已碎 ${snap.crackPercent}%`, W / 2, bottom - 100, 13);
-    this.panels.push({ x: 0, y: bottom - 80, w: W, h: 80 });
+    if (snap.coatPercent > 10 && snap.crackPercent > 0) this.lettering(`脆皮已碎 ${snap.crackPercent}%`, W / 2, bottom - 105, 13);
+    this.panels.push({ x: 0, y: bottom - 86, w: W, h: 86 });
   }
 
   private tryDemo(): void {
@@ -636,11 +648,48 @@ export class WeChatCanvasUI {
     this.actionButton(x, y + rowH * 3, w, '开始裱花', close, true);
   }
 
-  private actionButton(x: number, y: number, w: number, text: string, run: () => void, primary = false): void {
-    const fill = primary ? '#bd405f' : '#fff';
-    this.drawSoftCard(x, y, w, 46, 23, fill, fill);
-    this.label(text, x + w / 2, y + 22, primary ? 16 : 14, primary ? '#fff' : '#623a43', 'center', w - 12);
-    this.hitRegions.push({ x, y, w, h: 46, onClick: run });
+  private actionButton(x: number, y: number, w: number, text: string, run: () => void,
+    primary = false, faceHeight = 46, fontSize = primary ? 16 : 14): void {
+    const r = { x, y, w, h: Math.max(44, faceHeight) };
+    const down = this.pressed(r);
+    const visualY = y + (r.h - faceHeight) / 2 + (down ? 3 : 0);
+    const inset = down ? 2 : 0;
+    this.panels.push(r);
+    this.buttonFace(x + inset, visualY, w - 2 * inset, faceHeight - inset, primary, down);
+    this.label(text, x + w / 2, visualY + (faceHeight - inset) * .465, fontSize,
+      primary ? '#fffaf3' : '#5c3221', 'center', w - 8);
+    this.hitRegions.push({ ...r, onClick: run, sculpted: true });
+  }
+
+  private buttonFace(x: number, y: number, w: number, h: number, primary: boolean, down: boolean): void {
+    const img = this.iconImages.get('workbench');
+    if (!img?.complete || !img.width) {
+      this.pill(x, y, w, h, primary ? '#ba3150' : '#ffe3c3');
+      return;
+    }
+    const ctx = this.ctx;
+    const cell = img.width / 6;
+    const sx = primary ? 0 : 3 * cell;
+    // Three-slice the baked brioche and raspberry buttons. Draw the shadow
+    // once under the whole face so the boundaries never show as dark lines.
+    ctx.save();
+    if (!down) {
+      ctx.shadowColor = 'rgba(99,39,14,.32)';
+      ctx.shadowBlur = this.metrics.dpr * 3;
+      ctx.shadowOffsetY = this.metrics.dpr * 2;
+    }
+    this.pill(x + 2, y + 4, w - 4, h - 5, primary ? '#881932' : '#a16139', h * .36);
+    ctx.restore();
+    const edge = Math.min(w * .39, h * .53);
+    const left = x - h * .061, top = y - h * .082;
+    const width = w + h * .122, height = h * 1.153;
+    const right = left + width - edge;
+    // Fractional DPR can leave a transparent seam between adjacent drawImage calls.
+    const bleed = .65 / this.metrics.dpr;
+    ctx.drawImage(img, sx + cell / 2, cell * 5, cell * 2, cell,
+      left + edge - bleed, top, width - 2 * edge + bleed * 2, height);
+    ctx.drawImage(img, sx, cell * 5, cell / 2, cell, left, top, edge, height);
+    ctx.drawImage(img, sx + cell * 2.5, cell * 5, cell / 2, cell, right, top, edge, height);
   }
 
   private saveRecipe(): void {
@@ -721,7 +770,8 @@ export class WeChatCanvasUI {
         break;
       case 'mix':
         for (const skin of SKIN_PRESETS) {
-          items.push({ name: skin.label, color: skin.attenuationColor, active: s.skinId === skin.id,
+          items.push({ name: skin.id === 'slow_butter' ? '慢回泥' : skin.label,
+            color: skin.attenuationColor, active: s.skinId === skin.id,
             run: () => this.app.setSkin(skin.id) });
         }
         items.push({ name: '调色', art: 14, run: open('pigment') });
@@ -773,7 +823,7 @@ export class WeChatCanvasUI {
     const mid = r.x + nextW / 2;
     const last = step === MAKE_STEPS.length - 2;
     this.art(last ? 10 : 8, mid, cy - 10 + (this.pressed(r) ? 3 : 0), this.pressed(r) ? 49 : 56);
-    this.label(last ? '完成' : '下一步', mid, cy + 23, 13, last ? '#286040' : '#972336');
+    this.label(last ? '完成' : '下一步', mid, cy + 21, 13, last ? '#286040' : '#972336');
     this.hitRegions.push({ ...r, onClick: next, sculpted: true });
   }
 
@@ -781,10 +831,10 @@ export class WeChatCanvasUI {
     const r = { x, y: cy - 38, w, h: 76 };
     const cx = x + w / 2;
     const down = this.pressed(r);
-    const size = Math.min(w * .92, 48) * (down ? .89 : 1);
+    const size = Math.min(w, 53) * (down ? .92 : 1);
     const iy = cy - 10 + (down ? 3 : 0);
-    if (item.active) this.art(15, cx, iy, size * 1.23);
-    if (item.art !== undefined) this.art(item.art, cx, iy, size * (item.active ? .84 : 1));
+    this.art(item.active ? 15 : 16, cx, iy, size * (item.active ? 1.12 : 1.03));
+    if (item.art !== undefined) this.art(item.art, cx, iy - (down ? 0 : 1), size * .78);
     if (item.color) {
       const radius = size * .34;
       const ctx = this.ctx;
@@ -797,8 +847,14 @@ export class WeChatCanvasUI {
       ctx.fillStyle = grad;
       ctx.fill();
     }
-    if (item.badge) this.outlined(String(item.badge), cx + 17, iy - 16, 13, '#b41f42');
-    this.label(item.name, cx, cy + 23, 12, item.active ? '#b21840' : '#633a29', 'center', w - 3);
+    if (item.active && !item.badge) this.art(10, cx + size * .32, iy + size * .30, 17);
+    if (item.badge) {
+      const badge = String(item.badge);
+      const width = 12 + badge.length * 7;
+      this.pill(cx + 16 - width / 2, iy - 25, width, 18, '#b92548');
+      this.label(badge, cx + 16, iy - 16, 12, '#fff7e9');
+    }
+    this.label(item.name, cx, cy + 21, 12, item.active ? '#a11336' : '#593124', 'center', w - 7);
     this.hitRegions.push({ ...r, onClick: item.run, sculpted: true });
   }
 
@@ -835,7 +891,13 @@ export class WeChatCanvasUI {
       this.pill(x + 4, y + 8, w - 8, h - 16, '#fff1d4', 22);
       return;
     }
-    this.ctx.drawImage(img, 0, img.height / 2, img.width, img.height / 3, x, y, w, h);
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.shadowColor = 'rgba(76,30,15,.40)';
+    ctx.shadowOffsetY = 4 * this.metrics.dpr;
+    ctx.shadowBlur = 6 * this.metrics.dpr;
+    ctx.drawImage(img, 0, img.height / 2, img.width, img.height / 3, x, y, w, h);
+    ctx.restore();
   }
 
   private drawShelfOverlay(snap: WorkshopSnapshot, topY: number, safeBottom: number): void {
@@ -859,20 +921,8 @@ export class WeChatCanvasUI {
 
     const saveW = 98;
     const saveX = px + pw - saveW - 14;
-    this.drawSoftCard(saveX, topY + 14, saveW, 30, 15, '#50323a', '#50323a');
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `700 11.5px ${FONT}`;
+    this.actionButton(saveX, topY + 7, saveW, '+ 保存当前', () => this.saveRecipe(), true, 32, 12);
     ctx.textAlign = 'center';
-    ctx.fillText('+ 保存当前', saveX + saveW / 2, topY + 29.5);
-    this.hitRegions.push({
-      x: saveX,
-      y: topY + 7,
-      w: saveW,
-      h: 44,
-      onClick: () => {
-        this.saveRecipe();
-      },
-    });
 
     if (snap.shelf.length === 0) {
       ctx.fillStyle = '#737f99';
@@ -899,10 +949,8 @@ export class WeChatCanvasUI {
         const page = this.shelfPage + delta;
         if (page < 0 || page >= pages) continue;
         const x = delta < 0 ? px + 16 : px + pw - 104;
-        this.drawSoftCard(x, y, 88, 44, 22, '#fce9ed', '#fff');
-        ctx.fillStyle = '#973653';
-        ctx.fillText(delta < 0 ? '上一页' : '下一页', x + 44, y + 22);
-        this.hitRegions.push({x, y, w: 88, h: 44, onClick: () => { this.shelfPage = page; }});
+        this.actionButton(x, y, 88, delta < 0 ? '上一页' : '下一页',
+          () => { this.shelfPage = page; }, false, 38, 13);
       }
     }
     snap.shelf.slice(this.shelfPage * size, (this.shelfPage + 1) * size).forEach((rec, i) => {
@@ -930,35 +978,10 @@ export class WeChatCanvasUI {
       ctx.font = `500 11.5px ${FONT}`;
       ctx.fillText(`小料 ${rec.fillings.length} 件`, cx + 45, cy + 37, cardW - 52);
 
-      // Action buttons inside shelf card: [把玩] [打包卖]
-      const halfW = (cardW - 26) / 2;
-      this.roundRectPath(cx + 10, cy + 58, halfW, 24, 12);
-      ctx.fillStyle = '#ffffff';
-      ctx.fill();
-      ctx.fillStyle = '#384057';
-      ctx.font = `700 11.5px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.fillText('把玩', cx + 10 + halfW / 2, cy + 70.5);
-      this.hitRegions.push({
-        x: cx + 8,
-        y: cy + 49,
-        w: halfW + 4,
-        h: 44,
-        onClick: () => this.confirmChange('载入货架作品？', () => this.app.loadFromShelf(rec.id, 'play')),
-      });
-
-      this.roundRectPath(cx + 16 + halfW, cy + 58, halfW, 24, 12);
-      ctx.fillStyle = '#fdeef6';
-      ctx.fill();
-      ctx.fillStyle = '#cf4b8c';
-      ctx.fillText('打包卖', cx + 16 + halfW + halfW / 2, cy + 70.5);
-      this.hitRegions.push({
-        x: cx + 14 + halfW,
-        y: cy + 49,
-        w: halfW + 4,
-        h: 44,
-        onClick: () => this.confirmChange('载入货架作品？', () => this.app.loadFromShelf(rec.id, 'pack')),
-      });
+      const halfW = (cardW - 22) / 2;
+      const load = (tab: 'play' | 'pack') => this.confirmChange('载入货架作品？', () => this.app.loadFromShelf(rec.id, tab));
+      this.actionButton(cx + 8, cy + 47, halfW, '把玩', () => load('play'), false, 29, 12);
+      this.actionButton(cx + 14 + halfW, cy + 47, halfW, '打包卖', () => load('pack'), true, 29, 12);
     });
   }
 
@@ -1046,17 +1069,6 @@ export class WeChatCanvasUI {
     const ctx = this.ctx;
     ctx.save();
     this.panels.push({ x, y, w, h });
-    const atlas = this.iconImages.get('workbench');
-    if (h <= 50 && atlas?.complete && atlas.width > 0) {
-      const red = fill === '#bd405f' || fill === '#bc405f' || fill === '#50323a';
-      ctx.shadowColor = 'rgba(100,42,12,.25)';
-      ctx.shadowOffsetY = 3;
-      ctx.shadowBlur = 5;
-      ctx.drawImage(atlas, red ? 0 : atlas.width / 2, atlas.height * 5 / 6,
-        atlas.width / 2, atlas.height / 6, x - 2, y - 3, w + 4, h + 7);
-      ctx.restore();
-      return;
-    }
     ctx.shadowColor = 'rgba(120, 61, 45, 0.14)';
     ctx.shadowBlur = 18;
     ctx.shadowOffsetY = 6;

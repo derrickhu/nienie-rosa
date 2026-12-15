@@ -43,7 +43,7 @@ export class ContactShadowRig {
     this.depthMaterial.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace(
         'gl_FragColor = vec4( vec3( 1.0 - fragCoordZ ), opacity );',
-        'float d = clamp(1.0 - fragCoordZ, 0.0, 1.0); float a = pow(d, 3.0) * 0.57; gl_FragColor = vec4(0.16, 0.075, 0.065, a);',
+        'float d = clamp(1.0 - fragCoordZ, 0.0, 1.0); float a = pow(d, 3.0) * 0.76; gl_FragColor = vec4(0.11, 0.031, 0.023, a);',
       );
     };
     this.depthMaterial.depthTest = true;
@@ -84,8 +84,8 @@ export class ContactShadowRig {
         depthWrite: false,
       });
 
-    this.blurMatH = createBlurMat(1.15, 0);
-    this.blurMatV = createBlurMat(0, 1.15);
+    this.blurMatH = createBlurMat(.90, 0);
+    this.blurMatV = createBlurMat(0, .90);
     this.blurPlane = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.blurMatH);
     this.blurScene.add(this.blurPlane);
 

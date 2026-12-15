@@ -4,6 +4,62 @@ import { createSiliconeMoldProp, createPourCupProp } from '../src/assets/Procedu
 import { SHAPE_PRESETS, SKIN_PRESETS } from '../src/config/catalog';
 import { SurfaceStateMap } from '../src/materials/SurfaceStateMap';
 import { SoftBodySquishy } from '../src/physics/SoftBodySquishy';
+import { getViewportMetrics, refractionSize, workshopPixelRatio } from '../src/platform/wxRuntime';
+import { setupStudioEnvironment } from '../src/scene/StudioEnvironment';
+
+describe('微信画质与显存预算', () => {
+  it('高分屏提高清晰度，低密度屏不放大，内存告警后退回两倍', () => {
+    expect(workshopPixelRatio(390, 844, 3)).toBe(2.5);
+    expect(workshopPixelRatio(375, 667, 2)).toBe(2);
+    expect(workshopPixelRatio(375, 667, 1)).toBe(1);
+    expect(workshopPixelRatio(390, 844, 3, true)).toBe(2);
+    expect(refractionSize(390, 844, 2.5)).toEqual([585, 1266]);
+  });
+
+  it('平板和超长屏的主画布和折射纹理独立限幅', () => {
+    for (const [w, h] of [[430, 932], [1024, 1366], [360, 1160], [1366, 1024]]) {
+      const ratio = workshopPixelRatio(w, h, 4);
+      expect(Math.floor(w * ratio) * Math.floor(h * ratio)).toBeLessThanOrEqual(2_100_000);
+      expect(Math.max(w, h) * ratio).toBeLessThanOrEqual(2304);
+      const [rw, rh] = refractionSize(w, h, ratio);
+      expect(rw * rh).toBeLessThanOrEqual(762_000);
+    }
+  });
+
+  it('低性能机保留逻辑触控尺寸和安全区', () => {
+    vi.stubGlobal('wx', {
+      createCanvas: vi.fn(), getDeviceInfo: () => ({ benchmarkLevel: 6 }),
+      getWindowInfo: () => ({ windowWidth: 390, windowHeight: 844, pixelRatio: 3, safeArea: { top: 47, bottom: 810 } }),
+    });
+    try {
+      expect(getViewportMetrics()).toMatchObject({ width: 390, height: 844, dpr: 2, safeBottom: 34 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('装饰区收起摆件和对应阴影，释放灯光与几何体', () => {
+    const scene = new THREE.Scene();
+    const renderer = { shadowMap: {} } as THREE.WebGLRenderer;
+    const rig = setupStudioEnvironment(renderer, scene);
+    const casters = scene.children.filter(c => c.castShadow) as THREE.DirectionalLight[];
+    expect(casters).toHaveLength(1);
+    expect(renderer.shadowMap.autoUpdate).toBe(false);
+    const release = vi.spyOn(casters[0].shadow, 'dispose');
+    const props = scene.children.find(c => c instanceof THREE.Mesh && c.material.vertexColors) as THREE.Mesh;
+    const dispose = vi.spyOn(props.geometry, 'dispose');
+    const floor = scene.children.find(c => c instanceof THREE.Mesh && c.material.isShaderMaterial) as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    for (const show of [false, true]) {
+      rig.setPropsVisible(show);
+      expect(props.visible).toBe(show);
+      expect(floor.material.uniforms.uShowProps.value).toBe(show);
+    }
+    rig.dispose();
+    expect(scene.children).toHaveLength(0);
+    expect(dispose).toHaveBeenCalledOnce();
+    expect(release).toHaveBeenCalledOnce();
+  });
+});
 
 describe('Studio geometry', () => {
   it('fits each cake and releases the previous mould geometry when switching shapes', () => {

@@ -19,6 +19,11 @@ export interface WxInnerAudioContext {
 
 /** Minimal structural typing for WeChat MiniGame global `wx` API */
 export interface WxApi {
+  getDeviceInfo?(): { benchmarkLevel?: number };
+  onWindowResize?(callback: () => void): void;
+  offWindowResize?(callback: () => void): void;
+  onMemoryWarning?(callback: () => void): void;
+  offMemoryWarning?(callback: () => void): void;
   createCanvas(): HTMLCanvasElement;
   createImage(): HTMLImageElement;
   getSystemInfoSync?(): {
@@ -136,13 +141,27 @@ export function createOffscreen2DCanvas(width: number, height: number): HTMLCanv
   return c;
 }
 
-export function getViewportMetrics(): ViewportMetrics {
+// Bound MSAA, depth and HUD memory together. Keep 1×/2× screens native and
+// use the extra samples on high-density phones, not on oversized tablets.
+export function workshopPixelRatio(width: number, height: number, native: number, economy = false): number {
+  const pixels = economy ? 1_350_000 : 2_100_000;
+  return Math.min(native, economy ? 2 : 2.5, Math.sqrt(pixels / (width * height)), 2304 / Math.max(width, height));
+}
+
+export function refractionSize(width: number, height: number, dpr: number): [number, number] {
+  // Give small screens sharper refraction without scaling the second pass to full resolution.
+  const scale = Math.min(dpr * .78, 1.5, Math.sqrt(760_000 / (width * height)));
+  return [Math.max(128, Math.round(width * scale)), Math.max(128, Math.round(height * scale))];
+}
+
+export function getViewportMetrics(economy = false): ViewportMetrics {
   const wx = getWx();
   if (wx) {
     const info = wx.getWindowInfo?.() ?? wx.getSystemInfoSync?.();
     const width = info?.windowWidth || 390;
     const height = info?.windowHeight || 844;
-    const dpr = Math.min(info?.pixelRatio || 2, 2);
+    const tier = wx.getDeviceInfo?.().benchmarkLevel ?? -1;
+    const dpr = workshopPixelRatio(width, height, info?.pixelRatio || 2, economy || (tier > 0 && tier <= 10));
     const safeTop = info?.safeArea?.top ?? info?.statusBarHeight ?? 44;
     const safeBottom = info?.safeArea ? Math.max(14, height - info.safeArea.bottom) : 24;
     const cap = wx.getMenuButtonBoundingClientRect?.();
@@ -160,7 +179,7 @@ export function getViewportMetrics(): ViewportMetrics {
 
   const width = window.innerWidth || 430;
   const height = window.innerHeight || 880;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = workshopPixelRatio(width, height, window.devicePixelRatio || 1, economy);
   // In Chrome `?wxui=1` preview, simulate standard iPhone WeChat capsule clearance on top-right!
   const simWx = shouldUseCanvasUI();
   return {
@@ -221,6 +240,7 @@ export function loadImageTexture(relPath: string, srgb = false, repeat = true): 
     // WeChat non-power-of-two safety + clean mipmap filtering
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
+    tex.anisotropy = 2;
     img.onload = () => {
       tex.needsUpdate = true;
     };

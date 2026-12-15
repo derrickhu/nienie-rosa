@@ -99,12 +99,15 @@ export function createSquishyMaterialRig(
 
   // --- 1. TRUE RGBA8 GRABPASS OPTICAL CORE SHADER (4 MATERIALS + MARBLE SWIRL + FLOCKING) ---
   const coreMaterial = new THREE.ShaderMaterial({
-    uniforms: coreUniforms,
+    lights: true,
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...coreUniforms },
     transparent: false,
     depthWrite: true,
     side: THREE.FrontSide,
     toneMapped: false,
     vertexShader: `
+      #include <common>
+      #include <shadowmap_pars_vertex>
       attribute vec3 aRestPos;
       attribute vec3 aRestDir;
       attribute float aStrain;
@@ -120,13 +123,20 @@ export function createSquishyMaterialRig(
         vRestDir = aRestDir;
         vStrain = aStrain;
 
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vWorldPos = wp.xyz;
-        vWorldNormal = normalize(mat3(modelMatrix) * normal);
-        gl_Position = projectionMatrix * viewMatrix * wp;
+        vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+        vec3 transformedNormal = normalize(normalMatrix * normal);
+        vWorldPos = worldPosition.xyz;
+        vWorldNormal = inverseTransformDirection(transformedNormal, viewMatrix);
+        #include <shadowmap_vertex>
+        gl_Position = projectionMatrix * viewMatrix * worldPosition;
       }
     `,
     fragmentShader: `
+      #include <common>
+      #include <packing>
+      #include <shadowmap_pars_fragment>
+      uniform bool receiveShadow;
+      #include <shadowmask_pars_fragment>
       uniform sampler2D uRefractTex;
       uniform vec2 uResolution;
       uniform vec3 uCoreColor;
@@ -257,11 +267,11 @@ export function createSquishyMaterialRig(
         float marbleVeins = smoothstep(0.24, 0.86, marblePattern) * swirlMask;
 
         // 2. Beer-Lambert Optical Depth Absorption & Luminous Subsurface Scattering
-        vec3 keyDir = normalize(vec3(-0.42, 0.84, 0.56));
+        vec3 keyDir = normalize(vec3(-2.9, 5.0, -1.15));
         vec3 activeTint = mix(uTintColor, uSwirlColor, clamp(swirlMask * 0.55, 0.0, 0.65));
         vec3 absorptionTint = mix(vec3(1.0), mix(uCoreColor, activeTint, 0.86), 0.79 + 0.20 * rimGlow);
         // Colored in-scattering keeps the jelly luminous over a dark contact shadow.
-        vec3 transmissiveCol = mix(refracted * absorptionTint, activeTint, 0.34 + 0.19 * rimGlow);
+        vec3 transmissiveCol = mix(refracted * absorptionTint, activeTint, 0.23 + 0.23 * rimGlow);
 
         // Visible luminous watercolor marble swirls suspended inside crystal jelly!
         transmissiveCol = mix(transmissiveCol, mix(uSwirlColor, vec3(1.0), 0.25), marbleVeins * 0.46);
@@ -281,7 +291,7 @@ export function createSquishyMaterialRig(
 
         // Translucent faces fall off toward the base and away from the softbox.
         float wrap = clamp(0.5 + 0.5 * dot(N, keyDir), 0.0, 1.0);
-        bodyColor *= mix(1.0, 0.70 + 0.32 * wrap, effTrans);
+        bodyColor *= mix(1.0, 0.43 + 0.62 * wrap, effTrans);
         bodyColor *= mix(vec3(0.72,0.77,0.84), vec3(1.0), smoothstep(0.0,0.19,vRestPos.y));
 
         // Total Internal Reflection crystal edge OR powdery white mochi peach-fuzz rim!
@@ -330,12 +340,12 @@ export function createSquishyMaterialRig(
 
         // 3. Sleek Curved Liquid Softbox Specular Ribbons (completely muted on matte Butter/Mochi/Flock!)
         float sharp = mix(48.0, 5.5, clamp(uRoughness, 0.02, 0.9));
-        float topBox = softboxSpec(R, normalize(vec3(0.04, 0.95, 0.28)), vec2(0.44, 0.065), sharp * 1.35);
+        float topBox = softboxSpec(R, normalize(vec3(0.04, 0.95, 0.28)), vec2(0.38, 0.041), sharp * 2.4);
         float leftBox = softboxSpec(R, normalize(vec3(-0.78, 0.54, 0.34)), vec2(0.24, 0.32), sharp * 0.95);
         float rightRim = softboxSpec(R, normalize(vec3(0.82, 0.42, -0.40)), vec2(0.24, 0.30), sharp * 0.85);
         float catchBar = softboxSpec(R, normalize(vec3(-0.28, 0.70, 0.65)), vec2(0.20, 0.026), sharp * 2.6);
 
-        float specBoost = (0.02 + 0.98 * uClearcoat) * (0.32 + 0.68 * fresnel) * (1.0 - flock * 0.95);
+        float specBoost = (0.02 + 0.98 * uClearcoat) * (0.51 + 0.58 * fresnel) * (1.0 - flock * 0.95);
         vec3 specular =
           vec3(1.00, 0.995, 0.99) * topBox * 0.40 +
           vec3(1.00, 0.97, 0.94) * leftBox * 0.26 +
@@ -355,7 +365,8 @@ export function createSquishyMaterialRig(
         float strainWhite = smoothstep(0.18, 0.90, vStrain) * uStressWhitening * (1.0 - flock * 0.6);
         bodyColor = mix(bodyColor, vec3(0.98, 0.99, 1.0), clamp(strainWhite * 0.28, 0.0, 0.55));
 
-        gl_FragColor = vec4(clamp(bodyColor + specular, 0.0, 1.0), 1.0);
+        vec3 lit = (bodyColor + specular) * mix(.52, 1., getShadowMask());
+        gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
         #include <colorspace_fragment>
       }
     `,
@@ -390,7 +401,7 @@ export function createSquishyMaterialRig(
     sheenColor: new THREE.Color('#ffffff'),
     sheenRoughness: 0.62,
     normalMap: textures.sugarNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.28, 0.28),
     envMapIntensity: 0.42,
     side: THREE.DoubleSide,
   });
@@ -506,7 +517,10 @@ export function createSquishyMaterialRig(
 
         vec3 baseCoatCol = mix(col1, col2, hasLayer2);
         baseCoatCol *= 0.98 + 0.05 * cellTilt * preCrackZone;
-        baseCoatCol *= mix(vec3(0.84,0.65,0.51), vec3(1.0), smoothstep(0.0,0.30,vRestPos.y));
+        // Warm the thin edges of the glaze without overriding the chosen flavour.
+        float crown = smoothstep(-.62,.86,sDir.y);
+        baseCoatCol *= mix(vec3(.93,.65,.52),vec3(1.),crown);
+        baseCoatCol = mix(baseCoatCol, vec3(1.,.95,.86), .20 * dry * crown * crown);
         // Plush velvet flocking dusted over wax shell
         baseCoatCol = mix(baseCoatCol, uFlockColor, smoothstep(0.05, 0.82, flock) * 0.78);
         baseCoatCol = mix(baseCoatCol, activeRimCol, smoothstep(0.14, 0.82, vStrain) * uStressWhitening * dry * 0.55);
@@ -542,22 +556,33 @@ export function createSquishyMaterialRig(
         float dryR = stR.g;
         float flockR = stR.a;
         float sugarRoughTex = sampleTriplanar(uSugarRough, vRestPos, rDir, 1.55).r;
-        float targetRough = mix(0.08, uDryRoughness * (0.76 + 0.34 * sugarRoughTex), smoothstep(0.05, 0.92, dryR));
+        float targetRough = mix(0.08, uDryRoughness * (0.56 + 0.17 * sugarRoughTex), smoothstep(0.05, 0.92, dryR));
         roughnessFactor = clamp(targetRough + flockR * 0.30, 0.06, 0.98);`,
       )
       .replace(
         '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-        vec4 stN = texture2D(uStateMap, dirToOctUVShell(normalize(vRestDir)));
-        float grainMix = clamp(0.06 + 0.94 * smoothstep(0.05, 0.92, stN.g) + stN.a * 0.45, 0.0, 1.0);
-        normal = normalize(mix(nonPerturbedNormal, normal, grainMix));`,
+        `// The octahedral UV is for paint state only. It pinches at the fold.
+        // Project sugar slopes in rest space so they follow a press or a flip.
+        vec3 weights = pow(abs(sDir),vec3(4.));
+        weights /= max(dot(weights, vec3(1.)), .0001);
+        vec3 p = vRestPos * .86;
+        vec2 gx = (texture2D(normalMap, p.zy).xy * 2. - 1.) * normalScale;
+        vec2 gy = (texture2D(normalMap, p.xz).xy * 2. - 1.) * normalScale;
+        vec2 gz = (texture2D(normalMap, p.xy).xy * 2. - 1.) * normalScale;
+        vec3 slope = vec3(0.,gx.yx)*weights.x + vec3(gy.x,0.,gy.y)*weights.y + vec3(gz,0.)*weights.z;
+        vec3 dx = dFdx(-vViewPosition), dy = dFdy(-vViewPosition);
+        vec3 tx = cross(dy, normal), ty = cross(normal, dx);
+        float det = dot(dx,tx);
+        float strength = clamp(.06 + .94 * smoothstep(.05,.92,dry) + flock*.45, 0., 1.);
+        vec3 delta = tx * dot(dFdx(vRestPos),slope) + ty * dot(dFdy(vRestPos),slope);
+        normal = normalize(normal + delta * (strength * sign(det) / max(abs(det), 1.e-8)));`,
       )
       .replace(
         '#include <lights_physical_fragment>',
         `#include <lights_physical_fragment>
         #ifdef USE_CLEARCOAT
         vec4 stCC = texture2D(uStateMap, dirToOctUVShell(normalize(vRestDir)));
-        material.clearcoat *= (1.0 - smoothstep(0.08, 0.88, stCC.g)) * (1.0 - stCC.a * 0.92);
+        material.clearcoat *= (1.0 - .84 * smoothstep(0.08, 0.88, stCC.g)) * (1.0 - stCC.a * 0.92);
         material.clearcoatRoughness = mix(0.06, 0.48, stCC.g);
         #endif`,
       );

@@ -14,6 +14,22 @@ export type ToppingKind = ToppingId;
 const sphereLow = new THREE.SphereGeometry(1, 16, 12);
 const sphereMed = new THREE.SphereGeometry(1, 22, 16);
 
+// Broad studio highlights without allocating a second environment cubemap.
+// Derive the window reflection from the live view direction as the jug tips.
+function reflectWindow(material: THREE.MeshPhysicalMaterial): void {
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      vec3 eye = normalize(vViewPosition);
+      vec3 ray = reflect(-eye, normal);
+      vec2 panel = abs(ray.xy - vec2(-.52, .16));
+      float stripe = 1. - smoothstep(.02,.10,max(panel.x-.014,panel.y-.50));
+      float edge = pow(1. - clamp(dot(eye, normal),0.,1.), 3.);
+      float sky = smoothstep(.32,.98,ray.y);
+      outgoingLight += vec3(1.,.975,.935) * (.28 * stripe + .19 * edge + .09 * sky);
+      #include <opaque_fragment>`);
+  };
+}
+
 function makeGlossMat(color: string, roughness = 0.16, clearcoat = 0.9): THREE.MeshPhysicalMaterial {
   return new THREE.MeshPhysicalMaterial({
     color,
@@ -159,10 +175,10 @@ export function createCreamNozzleMesh(
   const creamMat = new THREE.MeshPhysicalMaterial({
     color: colorHex,
     emissive: new THREE.Color(colorHex),
-    emissiveIntensity: 0.16,
-    roughness: 0.30,
+    emissiveIntensity: .12,
+    roughness: .43,
     metalness: 0.0,
-    clearcoat: 0.34,
+    clearcoat: .15,
     clearcoatRoughness: 0.18,
     sheen: 0.5,
     sheenColor: new THREE.Color('#ffffff'),
@@ -421,27 +437,30 @@ export function createDipBowlProp(): DipBowlProp {
   const group = new THREE.Group();
 
   const ceramicMat = new THREE.MeshPhysicalMaterial({
-    color: '#f5f6fa',
+    color: '#fff7ec',
+    emissive: '#ffe4cf',
+    emissiveIntensity: .23,
     roughness: 0.28,
     metalness: 0.0,
     clearcoat: 0.55,
     clearcoatRoughness: 0.16,
   });
 
-  // Outer sleek cylindrical ceramic wall (open top)
-  const outerWall = new THREE.Mesh(new THREE.CylinderGeometry(1.56, 1.52, 0.92, 48, 1, true), ceramicMat);
-  outerWall.position.y = 0.46;
+  reflectWindow(ceramicMat);
+  const profile = [[1.12,.02],[1.23,.055],[1.35,.13],[1.45,.25],
+    [1.51,.39],[1.55,.61],[1.56,.81],[1.54,.92]];
+  const outerWall = new THREE.Mesh(new THREE.LatheGeometry(profile.map(([x,y]) => new THREE.Vector2(x,y)), 64), ceramicMat);
   group.add(outerWall);
 
   const innerWall = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.46, 1.43, 0.88, 48, 1, true),
+    new THREE.CylinderGeometry(1.46, 1.36, 0.52, 64, 1, true),
     new THREE.MeshPhysicalMaterial({
       color: '#ebedf4',
       roughness: 0.34,
       side: THREE.BackSide,
     }),
   );
-  innerWall.position.y = 0.48;
+  innerWall.position.y = .66;
   group.add(innerWall);
 
   const rim = new THREE.Mesh(new THREE.TorusGeometry(1.51, 0.052, 16, 48), ceramicMat);
@@ -449,7 +468,7 @@ export function createDipBowlProp(): DipBowlProp {
   rim.position.y = 0.92;
   group.add(rim);
 
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(1.52, 1.52, 0.08, 48), ceramicMat);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(1.19, 1.11, 0.08, 48), ceramicMat);
   base.position.y = 0.04;
   group.add(base);
 
@@ -461,7 +480,8 @@ export function createDipBowlProp(): DipBowlProp {
     clearcoat: 1.0,
     clearcoatRoughness: 0.04,
   });
-  const liquidMesh = new THREE.Mesh(new THREE.CircleGeometry(1.45, 48), liquidMat);
+  reflectWindow(liquidMat);
+  const liquidMesh = new THREE.Mesh(new THREE.CircleGeometry(1.45, 64), liquidMat);
   liquidMesh.rotation.x = -Math.PI / 2;
   liquidMesh.position.y = 0.64;
   group.add(liquidMesh);
@@ -697,13 +717,15 @@ export function createSiliconeMoldProp(initialHalfExtents: [number, number, numb
   group.add(innerGroup);
 
   const wallMat = new THREE.MeshPhysicalMaterial({
-    color: '#ffb6b2', emissive: '#ffd6c2', emissiveIntensity: 0.16, roughness: 0.35, clearcoat: 0.55,
+    color: '#ff9895', emissive: '#ffb7aa', emissiveIntensity: .08, roughness: .30, clearcoat: .76,
     transparent: true, depthWrite: false,
   });
   const rimMat = new THREE.MeshPhysicalMaterial({
-    color: '#ffa4a0', emissive: '#ffb6ae', emissiveIntensity: 0.25, roughness: 0.28, clearcoat: 0.68,
+    color: '#ff8c8b', emissive: '#ffb6ae', emissiveIntensity: .12, roughness: .22, clearcoat: .78,
     transparent: true, depthWrite: false,
   });
+  reflectWindow(wallMat);
+  reflectWindow(rimMat);
 
   // Closed, bevelled profiles keep the lip continuous around all four corners.
   const outline = (x: number, z: number, r: number) => {
@@ -740,7 +762,7 @@ export function createSiliconeMoldProp(initialHalfExtents: [number, number, numb
     };
     part(0.145, 0.015, 0.026, 0.012, false, rimMat, 1);
     part(0.135, 0.05, h - 0.06, 0.012, true, wallMat, 2);
-    part(0.19, h, 0.038, 0.021, true, rimMat, 3);
+    part(.18, h, .038, .031, true, rimMat, 3);
   };
 
   buildShell(initialHalfExtents);
@@ -750,8 +772,8 @@ export function createSiliconeMoldProp(initialHalfExtents: [number, number, numb
     const p = Math.max(0, Math.min(1, progress));
     innerGroup.position.y = -p * 0.62;
     innerGroup.scale.set(1 + p * 0.24, Math.max(0.28, 1 - p * 0.52), 1 + p * 0.24);
-    wallMat.opacity = 0.235 * (1 - p * 0.92);
-    rimMat.opacity = 0.88 * (1 - p * 0.92);
+    wallMat.opacity = .32 * (1 - p * .92);
+    rimMat.opacity = .96 * (1 - p * .92);
   };
 
   return { group, fitShape: buildShell, setPeelProgress };
@@ -770,16 +792,17 @@ export function createPourCupProp(): PourCupProp {
   const beakerMat = new THREE.MeshPhysicalMaterial({
     color: '#f5f9ff',
     emissive: new THREE.Color('#eef5ff'),
-    emissiveIntensity: 0.18,
+    emissiveIntensity: 0.08,
     transparent: true,
-    opacity: 0.40,
+    opacity: 0.27,
     roughness: 0.12,
     clearcoat: 1.0,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
 
-  const cupWall = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.21, 0.56, 28, 1, true), beakerMat);
+  reflectWindow(beakerMat);
+  const cupWall = new THREE.Mesh(new THREE.CylinderGeometry(.26, .21, .56, 48, 1, true), beakerMat);
   cupPivot.add(cupWall);
 
   const cupBottom = new THREE.Mesh(new THREE.CircleGeometry(0.21, 28), beakerMat);
@@ -795,12 +818,18 @@ export function createPourCupProp(): PourCupProp {
   cupRim.position.y = 0.28;
   cupPivot.add(cupRim);
 
-  // Cute measurement tick rings around the resin mixing cup
-  const tickMat = new THREE.MeshBasicMaterial({ color: '#7b8aa8', transparent: true, opacity: 0.55 });
+  const grip = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(.245,.19,0), new THREE.Vector3(.39,.17,0),
+    new THREE.Vector3(.407,.03,0), new THREE.Vector3(.36,-.08,0), new THREE.Vector3(.22,-.126,0),
+  ]);
+  const handle = new THREE.Mesh(new THREE.TubeGeometry(grip, 22, .031, 10, false), makeGlossMat('#fff4dd'));
+  cupPivot.add(handle);
+
+  const tickMat = new THREE.MeshBasicMaterial({ color: '#f8fcff', transparent: true, opacity: .93 });
   for (let i = 0; i < 3; i++) {
-    const tick = new THREE.Mesh(new THREE.TorusGeometry(0.228 + i * 0.012, 0.004, 6, 20, Math.PI * 0.55), tickMat);
+    const tick = new THREE.Mesh(new THREE.TorusGeometry(.228 + i * .012, .006, 6, 12, i === 1 ? .39 : .65), tickMat);
     tick.rotation.x = Math.PI / 2;
-    tick.rotation.z = -Math.PI * 0.25;
+    tick.rotation.z = 1.08;
     tick.position.y = -0.14 + i * 0.13;
     cupPivot.add(tick);
   }
@@ -815,7 +844,8 @@ export function createPourCupProp(): PourCupProp {
     roughness: 0.06,
     clearcoat: 1.0,
   });
-  const liquidInner = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.195, 0.34, 24), liquidMat);
+  reflectWindow(liquidMat);
+  const liquidInner = new THREE.Mesh(new THREE.CylinderGeometry(.23, .195, .34, 48), liquidMat);
   liquidInner.position.y = -0.09;
   cupPivot.add(liquidInner);
 

@@ -48,6 +48,21 @@ function mount() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('微信工作台', () => {
+  it('立体确认按钮按下时保持原命中区，滑出后回到原点也不覆盖进度', () => {
+    const { app, ui, tap, choose } = mount();
+    ui.render(snapshot({}));
+    tap(100, 594);
+    const x = 300, y = 370;
+    expect(ui.beginPress(x, y)).toBe(true);
+    ui.movePress(80, y);
+    ui.movePress(x, y);
+    expect(ui.endPress(false)).toBe(false);
+    expect(app.setShape).not.toHaveBeenCalled();
+    choose('确认替换');
+    expect(app.setShape).toHaveBeenCalledExactlyOnceWith('loaf');
+    ui.dispose();
+  });
+
   it('切到吹干时保留工艺切换位置，空出的空间交还给模型', () => {
     const { app, ui, tap, choose } = mount();
     ui.render(snapshot({ makeStep: 'finish', finishRoute: 'wax', waxSubMode: 'dip' }));
