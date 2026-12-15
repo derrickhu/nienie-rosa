@@ -331,7 +331,7 @@ export class SoftBodySquishy {
     const targetSquash = activePoke
       ? activePoke.mode === 'stretch' && activePoke.pullVector
         ? Math.min(0.26, activePoke.pullVector.y * 0.45)
-        : -0.28 * effectiveDepthScale
+        : -0.14 * effectiveDepthScale
       : this.globalPlasticY;
     const targetShearX = activePoke
       ? activePoke.mode === 'stretch' && activePoke.pullVector
@@ -429,7 +429,9 @@ export class SoftBodySquishy {
               targetZ += iz;
 
               // Generous Poisson outward bulge ring surrounding finger crater (juicy plump Q-弹 silicone volume!)
-              const bulgeEnv = Math.exp(-Math.pow(nd - 1.28, 2) * 1.15) * depth * 0.62;
+              // Lateral expansion already comes from volume-preserving global squash.
+              // Keep the local ridge close to the finger instead of pushing both ends out.
+              const bulgeEnv = Math.exp(-Math.pow(nd - 0.94, 2) * 2.8) * depth * 0.19;
               const radLen = Math.hypot(dx, dz) + 0.08;
               const bx = (dx / radLen) * bulgeEnv;
               const bz = (dz / radLen) * bulgeEnv;

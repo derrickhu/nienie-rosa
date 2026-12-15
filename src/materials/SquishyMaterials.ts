@@ -77,7 +77,7 @@ export function createSquishyMaterialRig(
     uRefractTex: { value: fallbackTex as THREE.Texture },
     uResolution: { value: new THREE.Vector2(1, 1) },
     uCoreColor: { value: new THREE.Color(initialSkin.coreColor) },
-    uTintColor: { value: new THREE.Color(initialSkin.attenuationColor) },
+    uTintColor: { value: new THREE.Color(initialPigment.tintColor) },
     uSwirlColor: { value: new THREE.Color(initialPigment.swirlColor) },
     uFlockColor: { value: new THREE.Color(initialFlock.color) },
     uTransmission: { value: initialSkin.transmission },
@@ -259,24 +259,30 @@ export function createSquishyMaterialRig(
         // 2. Beer-Lambert Optical Depth Absorption & Luminous Subsurface Scattering
         vec3 keyDir = normalize(vec3(-0.42, 0.84, 0.56));
         vec3 activeTint = mix(uTintColor, uSwirlColor, clamp(swirlMask * 0.55, 0.0, 0.65));
-        vec3 absorptionTint = mix(vec3(1.0), mix(uCoreColor, activeTint, 0.48), 0.12 + 0.50 * rimGlow);
-        vec3 transmissiveCol = refracted * absorptionTint;
+        vec3 absorptionTint = mix(vec3(1.0), mix(uCoreColor, activeTint, 0.86), 0.79 + 0.20 * rimGlow);
+        // Colored in-scattering keeps the jelly luminous over a dark contact shadow.
+        vec3 transmissiveCol = mix(refracted * absorptionTint, activeTint, 0.34 + 0.19 * rimGlow);
 
         // Visible luminous watercolor marble swirls suspended inside crystal jelly!
         transmissiveCol = mix(transmissiveCol, mix(uSwirlColor, vec3(1.0), 0.25), marbleVeins * 0.46);
 
-        float bottomCaustic = smoothstep(0.45, 0.02, vRestPos.y) * (0.30 + 0.70 * NdotV) * effTrans;
-        transmissiveCol += mix(uCoreColor, vec3(0.88, 0.95, 1.0), 0.55) * bottomCaustic * 0.13;
-        transmissiveCol += mix(activeTint, vec3(0.90, 0.96, 1.0), 0.60) * rimGlow * 0.13 * effTrans;
+        float bottomCaustic = (1.0 - smoothstep(0.02, 0.45, vRestPos.y)) * (0.30 + 0.70 * NdotV) * effTrans;
+        transmissiveCol += mix(uCoreColor, vec3(0.88, 0.95, 1.0), 0.55) * bottomCaustic * 0.055;
+        transmissiveCol += mix(activeTint, vec3(0.90, 0.96, 1.0), 0.60) * rimGlow * 0.065 * effTrans;
 
         // Opaque matte whipped-butter clay body (zero gloss + sculpted deep thumbprint crater shading!)
         float clayDiff = clamp((dot(N, keyDir) + 0.42) / 1.42, 0.0, 1.0);
         vec3 butterBase = mix(uCoreColor, mix(uCoreColor, uSwirlColor, 0.58), marbleVeins * 0.78);
         vec3 butterShadow = mix(uTintColor, uSwirlColor * 0.82, marbleVeins * 0.55);
-        vec3 creamyCol = mix(butterBase, butterShadow, 0.12 + 0.48 * (1.0 - clayDiff)) * (0.76 + 0.30 * clayDiff);
+        vec3 creamyCol = mix(butterBase, butterShadow, 0.12 + 0.48 * (1.0 - clayDiff)) * (0.61 + 0.44 * clayDiff);
         // Sculpted crater ambient occlusion makes 3.5s Slow-Butter thumbprints look unmistakably deep!
         creamyCol *= 1.0 - smoothstep(0.05, 0.58, vStrain) * uGrainStrength * 0.24;
         vec3 bodyColor = mix(creamyCol, transmissiveCol, clamp(effTrans, 0.0, 1.0));
+
+        // Translucent faces fall off toward the base and away from the softbox.
+        float wrap = clamp(0.5 + 0.5 * dot(N, keyDir), 0.0, 1.0);
+        bodyColor *= mix(1.0, 0.70 + 0.32 * wrap, effTrans);
+        bodyColor *= mix(vec3(0.72,0.77,0.84), vec3(1.0), smoothstep(0.0,0.19,vRestPos.y));
 
         // Total Internal Reflection crystal edge OR powdery white mochi peach-fuzz rim!
         vec3 tirRimColor = mix(activeTint, vec3(0.95, 0.97, 1.0), 0.56);
@@ -500,6 +506,7 @@ export function createSquishyMaterialRig(
 
         vec3 baseCoatCol = mix(col1, col2, hasLayer2);
         baseCoatCol *= 0.98 + 0.05 * cellTilt * preCrackZone;
+        baseCoatCol *= mix(vec3(0.84,0.65,0.51), vec3(1.0), smoothstep(0.0,0.30,vRestPos.y));
         // Plush velvet flocking dusted over wax shell
         baseCoatCol = mix(baseCoatCol, uFlockColor, smoothstep(0.05, 0.82, flock) * 0.78);
         baseCoatCol = mix(baseCoatCol, activeRimCol, smoothstep(0.14, 0.82, vStrain) * uStressWhitening * dry * 0.55);
@@ -517,7 +524,7 @@ export function createSquishyMaterialRig(
         `#include <emissivemap_fragment>
         vec4 stEm = texture2D(uStateMap, dirToOctUVShell(normalize(vRestDir)));
         float wetGloss = (1.0 - smoothstep(0.08, 0.88, stEm.g)) * (1.0 - stEm.a * 0.85);
-        float sssLift = gl_FrontFacing ? mix(0.18, 0.24, stEm.g) : 0.34;
+        float sssLift = gl_FrontFacing ? mix(0.085, 0.11, stEm.g) : 0.25;
         totalEmissiveRadiance += diffuseColor.rgb * sssLift;
         if (wetGloss > 0.02 && gl_FrontFacing) {
           vec3 vDir = normalize(vViewPosition);
@@ -564,7 +571,7 @@ export function createSquishyMaterialRig(
 
   const applySkin = (skin: SkinPreset): void => {
     coreUniforms.uCoreColor.value.set(skin.coreColor);
-    coreUniforms.uTintColor.value.set(skin.attenuationColor);
+    // Pigment is selected separately and survives changes of material.
     coreUniforms.uTransmission.value = skin.transmission;
     coreUniforms.uIor.value = skin.ior;
     coreUniforms.uRoughness.value = skin.roughness;

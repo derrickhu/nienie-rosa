@@ -697,76 +697,50 @@ export function createSiliconeMoldProp(initialHalfExtents: [number, number, numb
   group.add(innerGroup);
 
   const wallMat = new THREE.MeshPhysicalMaterial({
-    color: '#d4e2fc',
-    emissive: new THREE.Color('#c2d4f8'),
-    emissiveIntensity: 0.22,
-    transparent: true,
-    opacity: 0.50,
-    roughness: 0.30,
-    metalness: 0.0,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.22,
-    side: THREE.DoubleSide,
-    depthWrite: false,
+    color: '#ffb6b2', emissive: '#ffd6c2', emissiveIntensity: 0.16, roughness: 0.35, clearcoat: 0.55,
+    transparent: true, depthWrite: false,
   });
-
   const rimMat = new THREE.MeshPhysicalMaterial({
-    color: '#b8ccf4',
-    emissive: new THREE.Color('#cad9fa'),
-    emissiveIntensity: 0.24,
-    transparent: true,
-    opacity: 0.78,
-    roughness: 0.26,
-    metalness: 0.0,
-    clearcoat: 0.55,
-    depthWrite: false,
+    color: '#ffa4a0', emissive: '#ffb6ae', emissiveIntensity: 0.25, roughness: 0.28, clearcoat: 0.68,
+    transparent: true, depthWrite: false,
   });
 
-  const buildShell = (halfExtents: [number, number, number]) => {
+  // Closed, bevelled profiles keep the lip continuous around all four corners.
+  const outline = (x: number, z: number, r: number) => {
+    const path = new THREE.Shape();
+    path.moveTo(-x + r, -z);
+    path.lineTo(x - r, -z);
+    path.quadraticCurveTo(x, -z, x, -z + r);
+    path.lineTo(x, z - r);
+    path.quadraticCurveTo(x, z, x - r, z);
+    path.lineTo(-x + r, z);
+    path.quadraticCurveTo(-x, z, -x, z - r);
+    path.lineTo(-x, -z + r);
+    path.quadraticCurveTo(-x, -z, -x + r, -z);
+    return path;
+  };
+  const buildShell = ([hx, hy, hz]: [number, number, number]) => {
+    for (const child of innerGroup.children) {
+      if (child instanceof THREE.Mesh) child.geometry.dispose();
+    }
     innerGroup.clear();
-    const [hx, hy, hz] = halfExtents;
-    const h = hy * 2 + 0.10;
-    const pad = 0.095;
-    const w = hx * 2 + pad * 2;
-    const d = hz * 2 + pad * 2;
-    const wallT = 0.075;
-
-    // 4 translucent soft-silicone mold walls + rounded outer lip + tray bottom!
-    const frontWall = new THREE.Mesh(new THREE.BoxGeometry(w + wallT * 2, h, wallT), wallMat);
-    frontWall.position.set(0, h * 0.5, d * 0.5 + wallT * 0.5);
-    const backWall = frontWall.clone();
-    backWall.position.z = -(d * 0.5 + wallT * 0.5);
-
-    const leftWall = new THREE.Mesh(new THREE.BoxGeometry(wallT, h, d), wallMat);
-    leftWall.position.set(-(w * 0.5 + wallT * 0.5), h * 0.5, 0);
-    const rightWall = leftWall.clone();
-    rightWall.position.x = w * 0.5 + wallT * 0.5;
-
-    const basePlate = new THREE.Mesh(new THREE.BoxGeometry(w + wallT * 2.2, 0.055, d + wallT * 2.2), rimMat);
-    basePlate.position.set(0, 0.025, 0);
-
-    // Cute soft silicone outer flange rim at top edge (grip handles for peeling!)
-    const flangeFront = new THREE.Mesh(new THREE.BoxGeometry(w + wallT * 3.4, 0.048, wallT * 1.9), rimMat);
-    flangeFront.position.set(0, h + 0.01, d * 0.5 + wallT * 0.9);
-    const flangeBack = flangeFront.clone();
-    flangeBack.position.z = -(d * 0.5 + wallT * 0.9);
-
-    const flangeLeft = new THREE.Mesh(new THREE.BoxGeometry(wallT * 1.9, 0.048, d + wallT * 3.4), rimMat);
-    flangeLeft.position.set(-(w * 0.5 + wallT * 0.9), h + 0.01, 0);
-    const flangeRight = flangeLeft.clone();
-    flangeRight.position.x = w * 0.5 + wallT * 0.9;
-
-    innerGroup.add(
-      frontWall,
-      backWall,
-      leftWall,
-      rightWall,
-      basePlate,
-      flangeFront,
-      flangeBack,
-      flangeLeft,
-      flangeRight,
-    );
+    const h = 2 * hy + 0.08;
+    const part = (pad: number, y: number, depth: number, bevel: number, hollow: boolean,
+      material: THREE.Material, order: number) => {
+      const path = outline(hx + pad, hz + pad, 0.14 + pad);
+      if (hollow) path.holes.push(outline(hx + 0.07, hz + 0.07, 0.21));
+      const geo = new THREE.ExtrudeGeometry(path, {
+        depth, bevelSize: bevel, bevelThickness: bevel, bevelSegments: 3, curveSegments: 6,
+      });
+      geo.rotateX(-Math.PI / 2);
+      const mesh = new THREE.Mesh(geo, material);
+      mesh.position.y = y;
+      mesh.renderOrder = order;
+      innerGroup.add(mesh);
+    };
+    part(0.145, 0.015, 0.026, 0.012, false, rimMat, 1);
+    part(0.135, 0.05, h - 0.06, 0.012, true, wallMat, 2);
+    part(0.19, h, 0.038, 0.021, true, rimMat, 3);
   };
 
   buildShell(initialHalfExtents);
@@ -776,8 +750,8 @@ export function createSiliconeMoldProp(initialHalfExtents: [number, number, numb
     const p = Math.max(0, Math.min(1, progress));
     innerGroup.position.y = -p * 0.62;
     innerGroup.scale.set(1 + p * 0.24, Math.max(0.28, 1 - p * 0.52), 1 + p * 0.24);
-    wallMat.opacity = 0.46 * (1 - p * 0.92);
-    rimMat.opacity = 0.68 * (1 - p * 0.92);
+    wallMat.opacity = 0.235 * (1 - p * 0.92);
+    rimMat.opacity = 0.88 * (1 - p * 0.92);
   };
 
   return { group, fitShape: buildShell, setPeelProgress };
@@ -785,7 +759,7 @@ export function createSiliconeMoldProp(initialHalfExtents: [number, number, numb
 
 export interface PourCupProp {
   group: THREE.Group;
-  setPouring: (active: boolean, time: number, liquidHex: string) => void;
+  setPouring: (active: boolean, time: number, liquidHex: string, surfaceY: number) => void;
 }
 
 export function createPourCupProp(): PourCupProp {
@@ -874,7 +848,7 @@ export function createPourCupProp(): PourCupProp {
 
   let curTilt = 0.2;
 
-  const setPouring = (active: boolean, time: number, liquidHex: string): void => {
+  const setPouring = (active: boolean, time: number, liquidHex: string, surfaceY: number): void => {
     liquidMat.color.set(liquidHex);
     liquidMat.emissive.set(liquidHex);
     streamMat.color.set(liquidHex);
@@ -888,7 +862,13 @@ export function createPourCupProp(): PourCupProp {
     streamMat.opacity += (streamAlpha - streamMat.opacity) * 0.18;
     streamMesh.visible = streamMat.opacity > 0.02;
     const pulse = 1.0 + Math.sin(time * 18.0) * 0.10;
-    streamMesh.scale.set(pulse, 1.0, pulse);
+    // The stream follows the tilted lip and the rising liquid instead of ending mid-air.
+    const lipX = -0.26 * Math.cos(curTilt) - 0.28 * Math.sin(curTilt);
+    const lipY = -0.26 * Math.sin(curTilt) + 0.28 * Math.cos(curTilt);
+    const endY = surfaceY - group.position.y;
+    streamMesh.position.set(lipX, (lipY + endY) / 2, 0);
+    streamMesh.scale.set(pulse, Math.max(0.01, lipY - endY) / 1.05, pulse);
+    splashRing.position.set(lipX, endY + 0.008, 0);
 
     const rMat = splashRing.material as THREE.MeshBasicMaterial;
     if (active) {

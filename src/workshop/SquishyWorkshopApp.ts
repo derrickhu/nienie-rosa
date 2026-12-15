@@ -263,7 +263,8 @@ export class SquishyWorkshopApp {
   // Camera & orbit state
   private camYaw = 0.08;
   private camPitch = 0.46;
-  private camDist = 4.35;
+  private camDist = 5.35;
+  private shapeFit = 1;
   private targetCamYaw = 0.08;
   private targetCamPitch = 0.46;
   private targetCamDist = 4.35;
@@ -690,6 +691,7 @@ export class SquishyWorkshopApp {
     this.coreMesh.geometry = this.softBody.coreGeometry;
     this.shellMesh.geometry = this.softBody.shellGeometry;
     this.siliconeMold.fitShape(preset.halfExtents);
+    this.updateCameraFramingForState();
     this.packagingRig.fitShape(preset.halfExtents);
     if (this.makeStep === 'mold') {
       this.pourProgress = 0.28;
@@ -1385,8 +1387,8 @@ export class SquishyWorkshopApp {
     if (this.tab === 'play') {
       this.targetCamYaw = 0.06;
       this.targetCamPitch = 0.48;
-      this.targetCamDist = 3.85;
-      this.targetCamLook.set(0, 0.36, 0);
+      this.targetCamDist = 4.78;
+      this.targetCamLook.set(0, this.softBody.meshData.halfExtents[1], 0);
       return;
     }
     if (this.tab === 'pack') {
@@ -1400,13 +1402,13 @@ export class SquishyWorkshopApp {
     switch (this.makeStep) {
       case 'mold':
         this.targetCamYaw = 0.12;
-        this.targetCamPitch = 0.46;
+        this.targetCamPitch = 0.61;
         this.targetCamDist = 5.35;
-        this.targetCamLook.set(0, 0.70, 0);
+        this.targetCamLook.set(0, Math.max(0.70, this.softBody.meshData.halfExtents[1] + 0.28), 0);
         break;
       case 'mix':
         this.targetCamYaw = 0.10;
-        this.targetCamPitch = 0.54;
+        this.targetCamPitch = 0.69;
         this.targetCamDist = 5.32;
         this.targetCamLook.set(0, 0.48, 0);
         break;
@@ -1444,7 +1446,7 @@ export class SquishyWorkshopApp {
       case 'squeeze':
         this.targetCamYaw = 0.06;
         this.targetCamPitch = 0.44;
-        this.targetCamDist = 4.1;
+        this.targetCamDist = 4.78;
         this.targetCamLook.set(0, 0.42, 0);
         break;
     }
@@ -2014,7 +2016,11 @@ export class SquishyWorkshopApp {
 
     const aspect = this.camera.aspect;
     const portraitScale = aspect < 0.88 ? Math.min(2.05, 0.92 / Math.max(0.42, aspect)) : 1.0;
-    const effectiveDist = this.camDist * portraitScale;
+    // Fit the long butter bar and tall sphere without shrinking the default rice cake.
+    const [hx, hy, hz] = this.softBody.meshData.halfExtents;
+    const fit = Math.max(1, (hx + 0.20 + hz * 0.15) / 1.26, (hy + hz * 0.5) / 0.90);
+    this.shapeFit += (fit - this.shapeFit) * Math.min(1, dt * 12);
+    const effectiveDist = this.camDist * portraitScale * this.shapeFit;
 
     this.camera.position.set(
       this.camLookTarget.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * effectiveDist,
@@ -2117,8 +2123,8 @@ export class SquishyWorkshopApp {
       const dp = this.softBody.sampleDeformationAtRest(this.activePoke.localPoint, this.tmpV1);
       const wp = dp.clone().applyMatrix4(this.squishyRig.matrixWorld);
       this.fingerHalo.position.copy(wp).add(new THREE.Vector3(0, 0.03, 0));
-      this.fingerHaloAlpha += (0.55 - this.fingerHaloAlpha) * Math.min(1, dt * 16);
-      const pulse = 0.85 + Math.min(0.65, this.activePoke.holdDuration * 0.9) + Math.sin(this.elapsed * 14) * 0.06;
+      this.fingerHaloAlpha += (0.26 - this.fingerHaloAlpha) * Math.min(1, dt * 16);
+      const pulse = 0.68 + Math.min(0.24, this.activePoke.holdDuration * 0.9) + Math.sin(this.elapsed * 14) * 0.06;
       this.fingerHalo.scale.setScalar(pulse);
     } else {
       this.fingerHaloAlpha += (0 - this.fingerHaloAlpha) * Math.min(1, dt * 14);
@@ -2208,7 +2214,6 @@ export class SquishyWorkshopApp {
         this.stirStick.group,
         this.powderPuff.group,
         this.lavaInjector.group,
-        this.siliconeMold.group,
         this.packagingRig.group,
         this.activeToolCursor,
         this.fingerHalo,
@@ -2319,17 +2324,20 @@ export class SquishyWorkshopApp {
           this.emitSnapshot(true);
         }
       }
-      const liquidHex = this.getPigmentPreset().tintColor;
-      this.pourCup.setPouring(isPouringNow, this.elapsed, liquidHex);
       this.pourCup.group.position.set(
         0.34 + Math.sin(this.elapsed * 1.8) * 0.03,
-        1.48 + Math.cos(this.elapsed * 2.1) * 0.025,
+        Math.max(1.48, this.softBody.meshData.halfExtents[1] * 2 + 0.48) + Math.cos(this.elapsed * 2.1) * 0.025,
         0.04,
       );
     }
 
     const targetScaleY = isMold ? 0.16 + 0.84 * this.pourProgress : 1.0;
     this.squishyRig.scale.y += (targetScaleY - this.squishyRig.scale.y) * Math.min(1, dt * 10);
+
+    if (isMold) {
+      const surfaceY = 2 * this.softBody.meshData.halfExtents[1] * this.squishyRig.scale.y;
+      this.pourCup.setPouring(isPouringNow, this.elapsed, this.getPigmentPreset().tintColor, surfaceY);
+    }
 
     // 3. Stir Stick
     this.stirStick.group.visible = isMix;
