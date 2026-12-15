@@ -660,14 +660,7 @@ export class SquishyWorkshopApp {
     if (step !== 'mold' && this.pourProgress < 0.99) {
       this.pourProgress = 1.0;
     }
-    if (step === 'finish' || step === 'decorate' || step === 'squeeze') {
-      this.demoldProgress = 1.0;
-      this.demoldPopped = true;
-    }
-    if (step === 'demold' && this.demoldProgress >= 0.99) {
-      this.demoldProgress = 0.0;
-      this.demoldPopped = false;
-    }
+    // Later steps already hide the mold. Keep the actual peel progress for a return visit.
     if (step === 'finish' && this.finishRoute === 'wax' && this.waxSubMode === 'dip') {
       this.dipSubmerge = -0.95;
     }
@@ -680,6 +673,10 @@ export class SquishyWorkshopApp {
     const idx = MAKE_STEPS.findIndex((s) => s.id === this.makeStep);
     const next = Math.max(0, Math.min(MAKE_STEPS.length - 1, idx + delta));
     this.setMakeStep(MAKE_STEPS[next].id);
+  }
+
+  public hasDecorations(): boolean {
+    return this.toppings.length > 0 || this.drizzleManager.strokes.length > 0;
   }
 
   public setShape(shapeId: ShapeId): void {
@@ -695,6 +692,8 @@ export class SquishyWorkshopApp {
     this.packagingRig.fitShape(preset.halfExtents);
     if (this.makeStep === 'mold') {
       this.pourProgress = 0.28;
+      this.demoldProgress = 0;
+      this.demoldPopped = false;
     }
     this.softBody.applyGlobalBounce(0.55);
     this.refitCharmsInsideShape();
@@ -1562,6 +1561,7 @@ export class SquishyWorkshopApp {
     if (this.tab === 'shelf') return;
 
     this.pointerDown = true;
+    this.canvasUI?.setInteracting(true);
     this.pointerDownTime = performance.now();
     this.pointerDownX = clientX;
     this.pointerDownY = clientY;
@@ -1899,6 +1899,7 @@ export class SquishyWorkshopApp {
     const wasQuickTap = this.pointerDown && heldMs < 180 && this.pointerMovedDist < 12;
 
     this.pointerDown = false;
+    this.canvasUI?.setInteracting(false);
     this.isOrbitDragging = false;
     this.isStirring = false;
     this.isPattingFlock = false;

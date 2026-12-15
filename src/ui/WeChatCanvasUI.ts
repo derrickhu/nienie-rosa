@@ -1,3 +1,4 @@
+import { GESTURE_GUIDES, makeGuide, playHint } from './WorkshopGuide';
 import { ButtonPress, type HitRegion, type Rect } from './ButtonPress';
 import * as THREE from 'three';
 import {
@@ -59,12 +60,12 @@ const ICON_KEYS = [
 
 const FONT = `-apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif`;
 
-/**
- * Boutique Japanese-Handmade Squishy Workshop & Shop Canvas2D HUD (WeChat Native & `?wxui=1`):
- * - `toneMapped: false` -> pure luminous #FFFFFF cards across Chrome & iOS/Android WeChat!
- * - Full v4.0 UX: 爆浆脆皮年糕 & 5 种流心针筒注入, 5 款立体裱花嘴 × 6 色奶油胶,
- *   3D 透明自封袋 / 烘焙礼盒 / 盲袋打包卖货 & 顾客心愿订单系统!
- */
+const TAB_NAMES = { make: '制作台', play: '把玩', pack: '卖货', shelf: '货架' };
+const STEP_HINTS = {
+  mold: '选模具，倒入胶液', mix: '调颜色和手感', fill: '加小料或流心', demold: '剥开模具',
+  finish: '蘸蜡、植绒或留裸胚', decorate: '裱花、淋酱、放饰品', squeeze: '试捏、保存或卖货',
+};
+
 export class WeChatCanvasUI {
   public readonly hudScene = new THREE.Scene();
   public readonly hudCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 10);
@@ -163,7 +164,9 @@ export class WeChatCanvasUI {
   private readonly press = new ButtonPress();
   private panels: Rect[] = [];
   private shelfPage = 0;
-  private dialog: { title: string; run: () => void } | null = null;
+  private sheet: 'menu' | 'steps' | 'gestures' | 'piping' | null = null;
+  private interacting = false;
+  private dialog: { title: string; detail: string; run: () => void } | null = null;
 
   private redraw(): void {
     if (this.lastSnapshot) this.render(this.lastSnapshot, true);
@@ -189,8 +192,8 @@ export class WeChatCanvasUI {
     return clicked;
   }
 
-  private confirmChange(title: string, run: () => void): void {
-    this.dialog = { title, run };
+  private confirmChange(title: string, run: () => void, detail = '当前未保存的制作进度会丢失'): void {
+    this.dialog = { title, detail, run };
     this.redraw();
   }
 
@@ -212,7 +215,7 @@ export class WeChatCanvasUI {
     ctx.font = `700 17px ${FONT}`;
     ctx.fillText(dialog.title, width / 2, y + 35);
     ctx.font = `500 13px ${FONT}`;
-    ctx.fillText('当前未保存的制作进度会丢失', width / 2, y + 68);
+    ctx.fillText(dialog.detail, width / 2, y + 68, w - 30);
     const bw = (w - 44) / 2;
     ['取消', '确认替换'].forEach((label, i) => {
       const bx = x + 16 + (bw + 12) * i;
@@ -228,6 +231,10 @@ export class WeChatCanvasUI {
   }
 
   public render(snap: WorkshopSnapshot, force = false): void {
+    if (this.lastSnapshot?.tab !== snap.tab || this.lastSnapshot.makeStep !== snap.makeStep) {
+      this.sheet = null;
+      this.toastText = '';
+    }
     this.lastSnapshot = snap;
     const key = JSON.stringify({
       t: snap.tab,
@@ -267,6 +274,7 @@ export class WeChatCanvasUI {
       val: snap.saleValuation.totalCoins,
       mu: snap.muted,
       sl: snap.shelf.length,
+      newest: snap.shelf[0]?.id,
       to: this.toastText,
     });
     if (!force && key === this.lastStateKey) return;
@@ -284,9 +292,10 @@ export class WeChatCanvasUI {
       const dockTop = Math.min(...this.panels.filter(p => p.y > H / 2).map(p => p.y));
       if (Number.isFinite(dockTop)) this.panels.push({x: 0, y: dockTop, w: W, h: H - dockTop});
     }
+    this.drawSheet(snap);
     this.drawDialog();
     const r = this.press.active;
-    if (r) {
+    if (r && !r.backdrop) {
       // Inset shadow and rim stay inside the captured control.
       this.roundRectPath(r.x + 2, r.y + 2, r.w - 4, r.h - 4, Math.min(18, r.h / 2 - 2));
       ctx.fillStyle = 'rgba(129, 42, 59, .18)';
@@ -298,539 +307,338 @@ export class WeChatCanvasUI {
     this.texture.needsUpdate = true;
   }
 
+  public setInteracting(active: boolean): void {
+    if (this.interacting === active) return;
+    this.interacting = active;
+    if (this.lastSnapshot?.tab === 'play') this.redraw();
+  }
+
+  private label(text: string, x: number, y: number, size: number, color: string,
+    align: CanvasTextAlign = 'center', maxWidth?: number): void {
+    const ctx = this.ctx;
+    ctx.textAlign = align;
+    ctx.textBaseline = 'middle';
+    ctx.font = `700 ${size}px ${FONT}`;
+    ctx.fillStyle = color;
+    if (maxWidth !== undefined) ctx.fillText(text, x, y, maxWidth);
+    else ctx.fillText(text, x, y);
+  }
+
+  private pill(x: number, y: number, w: number, h: number, color: string, r = h / 2): void {
+    this.roundRectPath(x, y, w, h, r);
+    this.ctx.fillStyle = color;
+    this.ctx.fill();
+  }
+
+  private dropArrow(x: number, y: number, ink: string): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.PI / 2);
+    this.drawChevron(0, 0, 1, ink);
+    ctx.restore();
+  }
+
   private drawContent(snap: WorkshopSnapshot, H: number, capsuleTop: number,
     capsuleHeight: number, safeBottom: number): void {
+    const top = capsuleTop + Math.max(32, capsuleHeight) + 12;
+    const bottom = H - safeBottom;
+    if (snap.tab === 'play' && this.interacting) {
+      if (snap.coatPercent > 10) this.drawCrackMeter(snap, top);
+      return;
+    }
+    this.drawToolbar(snap, capsuleTop, Math.max(32, capsuleHeight));
+    switch (snap.tab) {
+      case 'make':
+        this.drawMakeHeaderCard(snap, top);
+        this.drawMakeBottomDock(snap, bottom);
+        break;
+      case 'play':
+        this.drawPlayHeaderBar(snap, top);
+        this.drawPlayBottomDock(snap, bottom);
+        break;
+      case 'pack':
+        this.drawPackHeaderCard(snap, top);
+        this.drawPackBottomDock(snap, bottom);
+        break;
+      case 'shelf':
+        this.drawShelfOverlay(snap, top, safeBottom);
+        this.drawToastIfActive(top + 58);
+        break;
+    }
+  }
+
+  private drawToolbar(snap: WorkshopSnapshot, y: number, h: number): void {
+    const { capsuleLeft, width } = this.metrics;
     const ctx = this.ctx;
-    // 1. UNIFIED 4-TAB TOP BAR (strictly left of WeChat game-pad + capsule icons!)
-    const segX = 14;
-    const segY = capsuleTop;
-    const segH = Math.max(32, capsuleHeight);
-    const segW = Math.min(248, this.metrics.capsuleLeft - segX - 10);
+    const x = 12, cy = y + h / 2;
+    const right = Math.min(width - 12, capsuleLeft - 8);
+    const w = Math.min(104, right - x);
+    this.drawSoftCard(x, y, w, h, h / 2, '#56343b', '#56343b');
+    // Striped bakery awning doubles as the workshop menu icon.
+    this.pill(x + 13, cy - 4, 16, 12, '#ffdfbb', 2);
+    this.pill(x + 19, cy + 2, 5, 6, '#56343b', 1);
+    for (let i = 0; i < 5; i++) this.pill(x + 11 + i * 4, cy - 8, 4, 9, i % 2 ? '#fff7e7' : '#ff8c9f', 2);
+    this.label(TAB_NAMES[snap.tab], x + 40, cy + .5, 14, '#fff', 'left', w - 62);
+    this.dropArrow(x + w - 15, cy, '#fff');
+    this.hitRegions.push({ x, y: cy - 22, w, h: 44, onClick: () => { this.sheet = 'menu'; } });
 
-    this.drawSoftCard(segX, segY, segW, segH, segH / 2, 'rgba(255, 255, 255, 0.94)', 'rgba(255,255,255,0.98)');
+    const demoX = x + w + 8;
+    const showDemo = snap.tab === 'make' || snap.tab === 'play';
+    const space = right - demoX;
+    const demoW = showDemo ? Math.min(98, space >= 136 ? space - 48 : space) : 0;
+    if (demoW >= 76) {
+      this.drawSoftCard(demoX, y, demoW, h, h / 2, '#fff4de', '#fffaf0');
+      const img = this.iconImages.get('shape_rice_cake');
+      const icon = img && img.complete && img.width > 0 && demoW >= 88;
+      if (icon) ctx.drawImage(img, demoX + 5, cy - 13, 26, 26);
+      this.label('爆浆试捏', demoX + demoW / 2 + (icon ? 11 : 0), cy + .5, 13, '#a44b20');
+      this.hitRegions.push({ x: demoX, y: cy - 22, w: demoW, h: 44, onClick: () => this.tryDemo() });
+    }
+    const audioX = demoX + demoW + (showDemo ? 4 : 0);
+    if (audioX + 44 <= right) {
+      this.drawMiniVectorButton(audioX + 6, cy - 16, 32, snap.muted ? 'mute' : 'audio', !snap.muted);
+      this.hitRegions.push({ x: audioX, y: cy - 22, w: 44, h: 44, onClick: () => this.app.toggleMute() });
+    }
+    this.panels.push({ x: 0, y: 0, w: width, h: y + h + 8 });
+  }
 
-    const tabs: { id: WorkshopSnapshot['tab']; label: string }[] = [
-      { id: 'make', label: '制作' },
-      { id: 'play', label: '把玩' },
-      { id: 'pack', label: '卖货' },
-      { id: 'shelf', label: snap.shelf.length > 0 ? `货架${snap.shelf.length}` : '货架' },
-    ];
-    const eachW = (segW - 6) / tabs.length;
-    tabs.forEach((item, idx) => {
-      const tx = segX + 3 + idx * eachW;
-      const active = snap.tab === item.id;
-      if (active) {
-        this.roundRectPath(tx, segY + 3, eachW, segH - 6, (segH - 6) / 2);
-        ctx.fillStyle = '#50323a';
-        ctx.fill();
-      }
-      ctx.fillStyle = active ? '#ffffff' : '#795861';
-      ctx.font = `${active ? 700 : 600} 13px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(item.label, tx + eachW / 2, segY + segH / 2 + 0.5);
-
-      this.hitRegions.push({
-        x: tx,
-        y: segY - 6,
-        w: eachW,
-        h: segH + 12,
-        onClick: () => this.app.setTab(item.id),
-      });
+  private tryDemo(): void {
+    this.confirmChange('换成爆浆年糕试捏？', () => {
+      this.app.prepareQuickShowcaseSquishy();
+      this.app.setPlayGesture('hold');
+      this.app.setTab('play');
     });
+  }
 
-    const contentTopY = segY + segH + 12;
-
-    if (snap.tab === 'shelf') {
-      this.drawShelfOverlay(snap, contentTopY, safeBottom);
-      this.drawToastIfActive(contentTopY + 8);
-      return;
+  private drawMakeHeaderCard(snap: WorkshopSnapshot, y: number): void {
+    const { width } = this.metrics;
+    const ctx = this.ctx;
+    const w = Math.min(width - 24, 460), x = (width - w) / 2;
+    const index = MAKE_STEPS.findIndex(s => s.id === snap.makeStep);
+    const guide = makeGuide(snap);
+    this.drawSoftCard(x, y, w, 72, 22, '#fffcf8', '#fff');
+    this.pill(x + 13, y + 9, 112, 23, '#fce6e9');
+    this.label(`${index + 1} / ${MAKE_STEPS.length}   ${MAKE_STEPS[index].label}`, x + 59, y + 21, 13, '#aa3553');
+    this.dropArrow(x + 109, y + 20, '#aa3553');
+    const meter = guide.percent !== undefined;
+    const start = x + 138;
+    const stepW = Math.min(22, (w - (meter ? 212 : 158)) / MAKE_STEPS.length);
+    MAKE_STEPS.forEach((_, i) => {
+      this.pill(start + i * stepW, y + 18, stepW - 3, 5, i <= index ? '#d44d6b' : '#f1dfda');
+    });
+    this.label(this.toastText || guide.hint, x + 17, y + 51, 17, '#4f3037', 'left', w - (meter ? 92 : 34));
+    if (guide.percent !== undefined) {
+      const cx = x + w - 38, cy = y + 36;
+      ctx.save();
+      ctx.lineWidth = 5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 22, 0, Math.PI * 2);
+      ctx.strokeStyle = '#f9e5de';
+      ctx.stroke();
+      if (guide.percent > 0) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 22, -Math.PI / 2, Math.PI * (guide.percent / 50 - .5));
+        ctx.strokeStyle = '#d44d6b';
+        ctx.stroke();
+      }
+      ctx.restore();
+      this.label(`${guide.percent}%`, cx, cy + 1, 13, '#a22f50');
     }
+    this.hitRegions.push({ x, y, w, h: 72, onClick: () => { this.sheet = 'steps'; } });
+  }
 
-    if (snap.tab === 'pack') {
-      this.drawPackHeaderCard(snap, contentTopY);
-      this.drawPackBottomDock(snap, H - safeBottom);
-      this.drawToastIfActive(contentTopY + 132);
-      return;
-    }
+  private drawCrackMeter(snap: WorkshopSnapshot, y: number): void {
+    const x = this.metrics.width / 2 - 86;
+    this.drawSoftCard(x, y, 172, 30, 15, '#fffcf8', '#fff');
+    this.label(`破壳 ${snap.crackPercent}%`, x + 42, y + 16, 12, '#8c404d');
+    this.drawGradientMeter(x + 80, y + 12, 77, 6, snap.crackPercent);
+  }
 
-    if (snap.tab === 'make') {
-      this.drawMakeHeaderCard(snap, contentTopY);
-      this.drawMakeBottomDock(snap, H - safeBottom);
+  private drawPlayHeaderBar(snap: WorkshopSnapshot, y: number): void {
+    const cx = this.metrics.width / 2;
+    const w = Math.min(this.metrics.width - 24, snap.coatPercent > 10 ? 328 : 244);
+    const x = cx - w / 2;
+    this.drawSoftCard(x, y, w, 40, 20, '#fffcf8', '#fff');
+    if (snap.coatPercent > 10) {
+      this.label(this.toastText || playHint(snap), x + 14, y + 21, 14, '#56343b', 'left', w - 137);
+      this.label(`破壳 ${snap.crackPercent}%`, x + w - 110, y + 21, 12, '#a22f50', 'left');
+      this.drawGradientMeter(x + w - 51, y + 17, 38, 6, snap.crackPercent);
     } else {
-      this.drawPlayHeaderBar(snap, contentTopY);
-      this.drawPlayBottomDock(snap, H - safeBottom);
-    }
-
-    this.drawToastIfActive(contentTopY + (snap.tab === 'make' ? 128 : 48));
-    this.texture.needsUpdate = true;
-  }
-
-  private getHeaderMeter(snap: WorkshopSnapshot): { label: string; pct: number } | null {
-    switch (snap.makeStep) {
-      case 'mold':
-        return { label: `硅胶灌模 ${snap.pourPercent}%`, pct: snap.pourPercent };
-      case 'mix':
-        return { label: `调色拉花 ${snap.mixPercent}%`, pct: snap.mixPercent };
-      case 'fill':
-        if (snap.fillCategory === 'lava') {
-          return { label: `爆浆流心 ${snap.lavaPercent}%`, pct: snap.lavaPercent };
-        }
-        return null;
-      case 'demold':
-        return { label: `硅胶脱模 ${snap.demoldPercent}%`, pct: snap.demoldPercent };
-      case 'finish':
-        if (snap.finishRoute === 'wax') {
-          if (snap.waxSubMode === 'dry') return { label: `表皮吹脆 ${snap.dryPercent}%`, pct: snap.dryPercent };
-          if (snap.glaze2Id) return { label: `双层撞色蜡 ${snap.coat2Percent}%`, pct: snap.coat2Percent };
-          return { label: `一层脆皮蜡 ${snap.coatPercent}%`, pct: snap.coatPercent };
-        }
-        if (snap.finishRoute === 'flock') {
-          return { label: `植绒覆盖 ${snap.flockPercent}%`, pct: snap.flockPercent };
-        }
-        return null;
-      case 'squeeze':
-        if (snap.coatPercent > 10) {
-          return { label: `脆皮破壳 ${snap.crackPercent}%`, pct: snap.crackPercent };
-        }
-        return null;
-      default:
-        return null;
+      this.label(this.toastText || playHint(snap), cx, y + 21, 14, '#56343b', 'center', w - 18);
     }
   }
 
-  private drawMakeHeaderCard(snap: WorkshopSnapshot, topY: number): void {
-    const { width: W } = this.metrics;
+  private drawSheet(snap: WorkshopSnapshot): void {
+    const sheet = this.sheet;
+    if (!sheet) return;
+    const { width, height, safeBottom, capsuleTop, capsuleHeight } = this.metrics;
     const ctx = this.ctx;
-    const cardW = Math.min(392, W - 28);
-    const cardX = (W - cardW) / 2;
-    const stepInfo = MAKE_STEPS.find((s) => s.id === snap.makeStep) ?? MAKE_STEPS[0];
-    const decorTool = DECOR_TOOLS.find((t) => t.id === snap.activeDecorTool);
-    const activeNozzle = PIPING_NOZZLES.find((n) => n.id === snap.activeNozzleId);
-    const meter = this.getHeaderMeter(snap);
-    const cardH = meter ? 116 : 102;
+    const w = Math.min(width - 20, 420), x = (width - w) / 2;
+    const rows = { menu: 7, steps: MAKE_STEPS.length, gestures: PLAY_GESTURES.length, piping: 4 }[sheet];
+    const bottom = height - safeBottom - 6;
+    const rowH = Math.max(44, Math.min(56, Math.floor((bottom - capsuleTop - capsuleHeight - 86) / rows)));
+    const h = 72 + rows * rowH, y = bottom - h;
+    // Only the backdrop outside the sheet dismisses it. Blank space inside
+    // still belongs to the sheet until the owning finger is lifted.
+    const close = () => { this.sheet = null; };
+    this.panels = [{ x: 0, y: 0, w: width, h: height }];
+    this.hitRegions = [{ x: 0, y: 0, w: width, h: y, onClick: close, backdrop: true }];
+    ctx.fillStyle = 'rgba(57, 31, 35, .35)';
+    ctx.fillRect(0, 0, width, height);
+    this.drawSoftCard(x, y, w, h, 26, '#fffaf5', '#fff');
+    const title = { menu: '捏捏烘焙坊', steps: '制作步骤', gestures: '切换手势', piping: '搭配奶油花' }[sheet];
+    this.label(title, x + 20, y + 31, 19, '#50323a', 'left');
+    this.pill(x + w - 48, y + 14, 32, 32, '#f5e6e1');
+    this.label('×', x + w - 32, y + 30, 22, '#80545c');
+    this.hitRegions.push({ x: x + w - 54, y: y + 8, w: 44, h: 44, onClick: close });
 
-    this.drawSoftCard(cardX, topY, cardW, cardH, 20, 'rgba(255, 255, 255, 0.96)', 'rgba(255,255,255,1)');
-
-    ctx.save();
-    this.roundRectPath(cardX + 5, topY + 5, cardW - 10, cardH - 10, 15);
-    ctx.setLineDash([4, 3.5]);
-    ctx.strokeStyle = 'rgba(130, 145, 185, 0.30)';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-    ctx.restore();
-
-    // Left badge: Quick Lava Rice-Cake Showcase button
-    const demoW = 76;
-    const demoH = 28;
-    const demoX = cardX + 12;
-    const demoY = topY + 9;
-    const roseGrad = ctx.createLinearGradient(demoX, demoY, demoX + demoW, demoY);
-    roseGrad.addColorStop(0, '#fff0d9');
-    roseGrad.addColorStop(1, '#fdebf4');
-    this.roundRectPath(demoX, demoY, demoW, demoH, 12);
-    ctx.fillStyle = roseGrad;
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(235, 145, 92, 0.42)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = '#c4581f';
-    ctx.font = `700 11.5px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('✨ 爆浆试捏', demoX + demoW / 2, demoY + demoH / 2 + 0.5);
-    this.hitRegions.push({
-      x: demoX - 2,
-      y: topY,
-      w: demoW + 4,
-      h: 44,
-      onClick: () => this.confirmChange('换成爆浆年糕试捏？', () => {
-        this.app.prepareQuickShowcaseSquishy();
-        this.app.setTab('play');
-        this.showToast('爆浆芝士脆皮年糕已出炉！长按捏破看芝士爆浆！');
-      }),
-    });
-
-    // Right tiny icon buttons inside card header: Audio + Reset
-    const ico = 28;
-    const resetX = cardX + cardW - 12 - ico;
-    const muteX = resetX - 44;
-    this.drawMiniVectorButton(muteX, demoY, ico, snap.muted ? 'mute' : 'audio', !snap.muted);
-    this.hitRegions.push({
-      x: muteX - 8,
-      y: topY,
-      w: 44,
-      h: 44,
-      onClick: () => this.app.toggleMute(),
-    });
-    this.drawMiniVectorButton(resetX, demoY, ico, 'reset', false);
-    this.hitRegions.push({
-      x: resetX - 8,
-      y: topY,
-      w: 44,
-      h: 44,
-      onClick: () => this.confirmChange('重新制作？', () => this.app.resetAll()),
-    });
-
-    // Title
-    ctx.fillStyle = '#50323a';
-    ctx.font = `700 13.8px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(stepInfo.title, W / 2, topY + 23, cardW - 184);
-
-    // Contextual subtitle
-    let subText = stepInfo.subtitle;
-    let roseAccent = false;
-
-    if (snap.makeStep === 'mold') {
-      subText = snap.pourPercent >= 100 ? '灌模完成，点下一步调色' : '长按模具倒入胶液，松手暂停';
-    } else if (snap.makeStep === 'mix') {
-      subText = '选择颜色，在胶液上画圈搅拌';
-      roseAccent = true;
-    } else if (snap.makeStep === 'fill' && snap.fillCategory === 'lava') {
-      subText = '连点下方口味用针筒注满流心，捏破脆壳就会爆浆流淌！';
-      roseAccent = true;
-    } else if (snap.makeStep === 'finish') {
-      if (snap.finishRoute === 'wax') {
-        if (snap.canDipLayer2 && !snap.glaze2Id) {
-          subText = '一层已吹脆！换一个色球可叠蘸第二层撞色脆皮 ✨';
-          roseAccent = true;
-        } else if (snap.glaze2Id && snap.waxSubMode === 'dip') {
-          subText = '长按蘸取第二层撞色外蜡，捏碎会露出双色断层！';
-          roseAccent = true;
-        } else if (snap.waxSubMode === 'dry') {
-          subText = '长按开启吹风机，把湿亮蜡层吹干成哑光酥脆壳';
-        } else {
-          subText = '挑好蜡色长按蘸裹，再切「吹干」固化脆壳';
-        }
-      } else if (snap.finishRoute === 'flock') {
-        subText = '在捏捏表面来回轻拍，扑出毛茸茸植绒手粉质感';
-        roseAccent = true;
-      } else {
-        subText = '已保留纯胶裸胚质感，点下一步直接去加饰品';
+    const drawRow = (idx: number, name: string, hint: string, active: boolean, run: () => void,
+      icon?: WorkshopSnapshot['playGesture'] | 'mute' | 'audio' | 'reset') => {
+      const top = y + 60 + rowH * idx, cy = top + rowH / 2;
+      const ink = active ? '#ad3453' : '#57353d';
+      this.pill(x + 12, top + 2, w - 24, rowH - 4, active ? '#fbe1e4' : '#fff', 15);
+      if (icon === 'mute' || icon === 'audio' || icon === 'reset') {
+        this.drawMiniVectorButton(x + 20, cy - 14, 28, icon, false);
+      } else if (icon) {
+        this.drawGestureVectorIcon(x + 34, cy, icon, ink);
+      } else if (sheet === 'steps') {
+        this.pill(x + 21, cy - 13, 26, 26, active ? '#bd405f' : '#faeee7');
+        this.label(String(idx + 1), x + 34, cy + 1, 13, active ? '#fff' : '#95636a');
       }
-    } else if (snap.makeStep === 'decorate') {
-      if (snap.activeDecorTool === 'piping_bag' && activeNozzle) {
-        subText = activeNozzle.hint;
-        roseAccent = true;
-      } else if (decorTool) {
-        subText = decorTool.hint;
+      const left = x + (icon || sheet === 'steps' ? 56 : 28);
+      this.label(name, left, cy + 1, 15, ink, 'left');
+      const hintX = left + (name.length > 3 ? 76 : 58);
+      this.label(hint, hintX, cy + 1, 13, '#865d61', 'left', x + w - 47 - hintX);
+      if (active) this.label('✓', x + w - 32, cy + 1, 18, ink);
+      else this.drawChevron(x + w - 31, cy, 1, '#be9792');
+      this.hitRegions.push({ x: x + 12, y: top, w: w - 24, h: rowH, onClick: () => { close(); run(); } });
+    };
+    switch (sheet) {
+      case 'menu': {
+        const notes = {
+          make: snap.justSoldCoins === null ? '继续手作' : '接下一单',
+          play: '试捏当前作品',
+          pack: snap.justSoldCoins === null ? '包装与卖货' : '查看成交记录',
+          shelf: `已保存 ${snap.shelf.length} 件`,
+        };
+        (Object.keys(TAB_NAMES) as WorkshopSnapshot['tab'][]).forEach((tab, i) => {
+          drawRow(i, TAB_NAMES[tab], notes[tab], tab === snap.tab, () => this.app.setTab(tab));
+        });
+        drawRow(4, '爆浆试捏', '换成芝士脆皮年糕', false, () => this.tryDemo());
+        drawRow(5, '音效', snap.muted ? '已静音，点击开启' : '已开启，点击静音', false,
+          () => this.app.toggleMute(), snap.muted ? 'mute' : 'audio');
+        drawRow(6, '重做', '从灌模重新开始', false,
+          () => this.confirmChange('重新制作？', () => this.app.resetAll()), 'reset');
+        break;
       }
+      case 'steps':
+        this.label('跳步将自动补满胶液', x + 110, y + 32, 12, '#966269', 'left', w - 174);
+        MAKE_STEPS.forEach((step, i) => {
+          drawRow(i, step.label, STEP_HINTS[step.id], snap.makeStep === step.id, () => this.app.setMakeStep(step.id));
+        });
+        break;
+      case 'gestures':
+        PLAY_GESTURES.forEach(({ id }, i) => {
+          const guide = GESTURE_GUIDES[id];
+          drawRow(i, guide.label, guide.hint, snap.playGesture === id, () => {
+            if (snap.playGesture !== id) this.app.setPlayGesture(id);
+          }, id);
+        });
+        break;
+      case 'piping':
+        this.drawPipingOptions(snap, x + 12, y + 60, w - 24, rowH, close);
+        break;
     }
-
-    ctx.fillStyle = roseAccent ? '#c24788' : '#6f7a94';
-    ctx.font = `${roseAccent ? 600 : 500} 12px ${FONT}`;
-    ctx.fillText(subText, W / 2, topY + 46, cardW - 22);
-
-    if (meter) {
-      ctx.fillStyle = '#535e78';
-      ctx.font = `600 12px ${FONT}`;
-      ctx.textAlign = 'right';
-      ctx.fillText(meter.label, W / 2 - 8, topY + 64);
-      this.drawGradientMeter(W / 2 + 2, topY + 61, 98, 6, meter.pct);
-    }
-
-    // 7-step horizontal selector bar
-    const sepY = topY + cardH - 34;
-    ctx.strokeStyle = 'rgba(130, 145, 185, 0.14)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(cardX + 14, sepY);
-    ctx.lineTo(cardX + cardW - 14, sepY);
-    ctx.stroke();
-
-    const tabW = (cardW - 20) / MAKE_STEPS.length;
-    MAKE_STEPS.forEach((s, idx) => {
-      const tx = cardX + 10 + idx * tabW;
-      const cx = tx + tabW / 2;
-      const cy = sepY + 16;
-      const active = snap.makeStep === s.id;
-
-      if (active) {
-        this.roundRectPath(tx + 1, sepY + 5, tabW - 2, 22, 11);
-        ctx.fillStyle = '#fdeef6';
-        ctx.fill();
-      }
-
-      ctx.fillStyle = active ? '#cf4b8c' : '#80636b';
-      ctx.font = `${active ? 700 : 500} 12px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(s.label, cx, cy);
-
-      this.hitRegions.push({
-        x: tx,
-        y: sepY - 5,
-        w: tabW,
-        h: 44,
-        onClick: () => this.app.setMakeStep(s.id),
-      });
-    });
   }
 
-  private drawPackHeaderCard(snap: WorkshopSnapshot, topY: number): void {
-    const { width: W } = this.metrics;
-    const ctx = this.ctx;
-    const cardW = Math.min(392, W - 28);
-    const cardX = (W - cardW) / 2;
-    const cardH = 122;
-    const order = snap.activeOrder;
-    const val = snap.saleValuation;
-
-    this.drawSoftCard(cardX, topY, cardW, cardH, 20, 'rgba(255, 255, 255, 0.96)', 'rgba(255,255,255,1)');
-
-    ctx.save();
-    this.roundRectPath(cardX + 5, topY + 5, cardW - 10, cardH - 10, 15);
-    ctx.setLineDash([4, 3.5]);
-    ctx.strokeStyle = 'rgba(232, 156, 84, 0.36)';
-    ctx.lineWidth = 1.1;
-    ctx.stroke();
-    ctx.restore();
-
-    // Row 1: Left Shop Rank Pill | Right Coins Pill
-    const rankW = 136;
-    this.roundRectPath(cardX + 12, topY + 10, rankW, 22, 11);
-    ctx.fillStyle = '#f3f5fc';
-    ctx.fill();
-    ctx.fillStyle = '#4c5670';
-    ctx.font = `700 11.5px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(snap.shop.rankTitle, cardX + 12 + rankW / 2, topY + 21.5);
-
-    const coinText = `🪙 ${snap.shop.coins} 金币 · 已售${snap.shop.soldCount}`;
-    ctx.font = `700 10.8px ${FONT}`;
-    const coinW = Math.max(106, ctx.measureText(coinText).width + 18);
-    const coinX = cardX + cardW - 12 - coinW;
-    this.roundRectPath(coinX, topY + 10, coinW, 22, 11);
-    ctx.fillStyle = '#fff5d9';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(235, 174, 52, 0.45)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = '#a86508';
-    ctx.fillText(coinText, coinX + coinW / 2, topY + 21.5);
-
-    // Row 2: Active Customer Order Ticket
-    ctx.fillStyle = '#50323a';
-    ctx.font = `700 12.2px ${FONT}`;
-    ctx.textAlign = 'left';
-    ctx.fillText(`${order.avatarEmoji} ${order.customerName}：${order.requirementText}`, cardX + 14, topY + 48);
-
-    // Row 3: Craft Valuation Breakdown + Order Match Badge (never ends with a trailing dot!)
-    const visibleTags = val.orderMatched ? val.breakdownTags.slice(0, 2) : val.breakdownTags.slice(0, 3);
-    const tagStr = visibleTags.join(' · ');
-    ctx.fillStyle = val.orderMatched ? '#cf4b8c' : '#6f7a94';
-    ctx.font = `${val.orderMatched ? 700 : 500} 10.6px ${FONT}`;
-    const matchTag = val.orderMatched
-      ? `✨ 契合心愿×${val.orderMultiplier} | ${tagStr}`
-      : `估价：${tagStr}`;
-    ctx.fillText(matchTag, cardX + 14, topY + 70);
-
-    // Row 4: Seal Progress Bar + Live Price
-    const sealText =
-      snap.packSealPercent >= 100
-        ? `✅ 已封口 · 估价 🪙${val.totalCoins} (${'★'.repeat(val.stars)})`
-        : `横滑封口 ${snap.packSealPercent}% · 估价 🪙${val.totalCoins}`;
-    ctx.fillStyle = snap.packSealPercent >= 100 ? '#c4581f' : '#4a556e';
-    ctx.font = `700 11.2px ${FONT}`;
-    ctx.textAlign = 'left';
-    ctx.fillText(sealText, cardX + 14, topY + 98);
-
-    this.drawGradientMeter(cardX + cardW - 118, topY + 95, 102, 7, snap.packSealPercent);
+  private drawPipingOptions(snap: WorkshopSnapshot, x: number, y: number, w: number, rowH: number, close: () => void): void {
+    const slotH = rowH * 1.45;
+    const option = (i: number, n: number, top: number, label: string, selected: boolean, apply: () => void) => {
+      const sw = w / n, sx = x + sw * i;
+      this.pill(sx + 2, top + 2, sw - 4, slotH - 4, selected ? '#fbe1e4' : '#fff', 14);
+      this.label(label, sx + sw / 2, top + slotH - 17, 12, selected ? '#aa3450' : '#654049', 'center', sw - 6);
+      this.hitRegions.push({ x: sx, y: top, w: sw, h: slotH, onClick: apply });
+      return sx + sw / 2;
+    };
+    PIPING_NOZZLES.forEach((nz, i) => {
+      const active = nz.id === snap.activeNozzleId;
+      const cx = option(i, PIPING_NOZZLES.length, y, nz.label, active, () => this.app.setPipingNozzle(nz.id));
+      this.drawNozzleVectorIcon(cx, y + slotH * .35, nz.id, active ? '#b83657' : '#764851');
+    });
+    CREAM_COLORS.forEach((color, i) => {
+      const active = color.id === snap.activeCreamColorId;
+      const cx = option(i, CREAM_COLORS.length, y + slotH, color.label, active, () => this.app.setCreamColor(color.id));
+      this.pill(cx - 13, y + slotH * 1.35 - 13, 26, 26, active ? '#b83657' : '#f1e3de');
+      this.pill(cx - 11, y + slotH * 1.35 - 11, 22, 22, color.swatch);
+    });
+    this.actionButton(x, y + rowH * 3, w, '开始裱花', close, true);
   }
 
-  private drawPackBottomDock(snap: WorkshopSnapshot, bottomY: number): void {
-    const { width: W } = this.metrics;
-    const ctx = this.ctx;
+  private actionButton(x: number, y: number, w: number, text: string, run: () => void, primary = false): void {
+    const fill = primary ? '#bd405f' : '#fff';
+    this.drawSoftCard(x, y, w, 46, 23, fill, fill);
+    this.label(text, x + w / 2, y + 24, primary ? 16 : 14, primary ? '#fff' : '#623a43', 'center', w - 12);
+    this.hitRegions.push({ x, y, w, h: 46, onClick: run });
+  }
 
-    // Row 1 (above buttons): 3 Packaging Style Pills
-    const pillH = 40;
-    const btnH = 44;
-    const btnY = bottomY - btnH - 6;
-    const pillY = btnY - pillH - 10;
-    const pillW = Math.min(368, W - 24);
-    const pillX = (W - pillW) / 2;
+  private saveRecipe(): void {
+    this.shelfPage = 0;
+    this.app.saveCurrentToShelf();
+    this.showToast('已保存到货架');
+  }
 
-    this.drawSoftCard(pillX, pillY, pillW, pillH, 17, 'rgba(255,255,255,0.96)', '#ffffff');
-    const slotW = (pillW - 8) / PACKAGE_STYLES.length;
-    PACKAGE_STYLES.forEach((pk, idx) => {
-      const sx = pillX + 4 + idx * slotW;
+  private drawPackHeaderCard(snap: WorkshopSnapshot, y: number): void {
+    const { width } = this.metrics;
+    const w = Math.min(420, width - 24), x = (width - w) / 2;
+    const { shop, activeOrder: order, saleValuation: val, justSoldCoins, packSealPercent } = snap;
+    const sold = justSoldCoins !== null;
+    this.drawSoftCard(x, y, w, sold ? 78 : 102, 22, '#fffcf8', '#fff');
+    this.label(shop.rankTitle, x + 16, y + 19, 12, '#8b5a54', 'left', w * .4);
+    this.label(`${shop.coins} 金币 · 已售 ${shop.soldCount} 单`, x + w - 16, y + 19, 12, '#965313', 'right', w * .48);
+    if (sold) {
+      this.label(`成交啦！赚了 ${justSoldCoins} 金币`, width / 2, y + 51, 19, '#ae3554');
+      return;
+    }
+    this.label(`${order.customerName}想要${order.requirementText.replace(/^想要：/, '')}`, x + 16, y + 42, 14, '#50323a', 'left', w - 32);
+    const bonus = val.orderMatched ? `合心愿 ×${val.orderMultiplier} · ` : '';
+    this.label(bonus + val.breakdownTags.slice(0, 2).join(' · '), x + 16, y + 62, 12, '#945360', 'left', w - 32);
+    const status = packSealPercent === 100 ? `已封口  ${'★'.repeat(val.stars)}` : `横滑封口 ${packSealPercent}%`;
+    this.label(this.toastText || status, x + 16, y + 84, 14, '#ae3554', 'left', w - 142);
+    this.drawGradientMeter(x + w - 115, y + 80, 98, 8, packSealPercent);
+  }
+
+  private drawPackBottomDock(snap: WorkshopSnapshot, bottom: number): void {
+    const { width } = this.metrics;
+    const w = Math.min(420, width - 24), x = (width - w) / 2;
+    const y = bottom - 52;
+    const side = Math.round(w * .32);
+    if (snap.justSoldCoins !== null) {
+      this.actionButton(x, y, side, '看货架', () => this.app.setTab('shelf'));
+      this.actionButton(x + side + 10, y, w - side - 10, '接下一单 · 再做一个', () => this.app.resetAll(), true);
+      return;
+    }
+
+    this.drawSoftCard(x, y - 54, w, 44, 20, '#fffcf8', '#fff');
+    const slot = (w - 8) / PACKAGE_STYLES.length;
+    PACKAGE_STYLES.forEach((pk, i) => {
+      const sx = x + 4 + slot * i;
       const active = snap.packageStyle === pk.id;
-      if (active) {
-        this.roundRectPath(sx, pillY + 3, slotW, pillH - 6, 14);
-        ctx.fillStyle = '#50323a';
-        ctx.fill();
-      }
-      ctx.fillStyle = active ? '#ffffff' : '#5e6982';
-      ctx.font = `${active ? 700 : 600} 12px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(`${pk.label} +${pk.priceBonus}`, sx + slotW / 2, pillY + pillH / 2 + 0.5);
-      this.hitRegions.push({
-        x: sx,
-        y: pillY - 2,
-        w: slotW,
-        h: pillH + 4,
-        onClick: () => {
-          this.app.setPackageStyle(pk.id);
-          this.showToast(pk.desc);
-        },
-      });
+      if (active) this.pill(sx, y - 50, slot, 36, '#fbe1e4');
+      this.label(`${pk.label} +${pk.priceBonus}`, sx + slot / 2, y - 31, 13,
+        active ? '#aa3553' : '#704952', 'center', slot - 8);
+      this.hitRegions.push({ x: sx, y: y - 54, w: slot, h: 44, onClick: () => this.app.setPackageStyle(pk.id) });
     });
-
-    // Row 2: Main Checkout / Seal / Next Order CTAs
-    const val = snap.saleValuation;
-    const btns: { label: string; primary: boolean; accent?: string; w: number; fn: () => void }[] =
-      snap.justSoldCoins !== null
-        ? [
-            {
-              label: '✨ 接下一单 · 再做一个',
-              primary: true,
-              w: 196,
-              fn: () => {
-                this.app.resetAll();
-                this.showToast(`新顾客「${this.app.getSnapshot().activeOrder.customerName}」进店下单啦！`);
-              },
-            },
-            {
-              label: '去货架看看',
-              primary: false,
-              w: 108,
-              fn: () => this.app.setTab('shelf'),
-            },
-          ]
-        : snap.packSealPercent < 100
-          ? [
-              {
-                label: '✨ 一键封口打包',
-                primary: true,
-                w: 168,
-                fn: () => {
-                  this.app.quickSealPackage();
-                  this.showToast(
-                    snap.packageStyle === 'opp_zip'
-                      ? '已封口！可以隔袋试捏，或点卖货成交赚金币！'
-                      : '包装已精美封口，点击成交卖货赚金币！',
-                  );
-                },
-              },
-              {
-                label: '+ 留存货架',
-                primary: false,
-                w: 112,
-                fn: () => {
-                  this.app.saveCurrentToShelf();
-                  this.showToast('已收入你的专属捏捏货架！');
-                },
-              },
-            ]
-          : [
-              {
-                label: `💰 成交卖货 +${val.totalCoins}金币`,
-                primary: true,
-                accent: '#d9488a',
-                w: 188,
-                fn: () => {
-                  const sold = this.app.sellCurrentPackedSquishy();
-                  this.showToast(`🎉 成交！赚取 +${sold.totalCoins} 金币（${'★'.repeat(sold.stars)}）`);
-                },
-              },
-              {
-                label: '+ 留存货架',
-                primary: false,
-                w: 108,
-                fn: () => {
-                  this.app.saveCurrentToShelf();
-                  this.showToast('已留存到你的货架！');
-                },
-              },
-            ];
-
-    const totalW = btns.reduce((s, b) => s + b.w, 0) + 12 * (btns.length - 1);
-    let bx = (W - totalW) / 2;
-    for (const b of btns) {
-      const bg = b.primary ? b.accent ?? '#50323a' : '#ffffff';
-      this.drawSoftCard(bx, btnY, b.w, btnH, 22, bg, bg);
-      ctx.fillStyle = b.primary ? '#ffffff' : '#50323a';
-      ctx.font = `700 13px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(b.label, bx + b.w / 2, btnY + btnH / 2 + 0.5);
-      this.hitRegions.push({ x: bx, y: btnY, w: b.w, h: btnH, onClick: b.fn });
-      bx += b.w + 12;
-    }
-  }
-
-  private drawPlayHeaderBar(snap: WorkshopSnapshot, topY: number): void {
-    const { width: W } = this.metrics;
-    const ctx = this.ctx;
-    const barW = Math.min(392, W - 28);
-    const barH = 46;
-    const barX = (W - barW) / 2;
-
-    this.drawSoftCard(barX, topY, barW, barH, 19, 'rgba(255, 255, 255, 0.94)', 'rgba(255,255,255,1)');
-
-    const skinLabel = SKIN_PRESETS.find((s) => s.id === snap.skinId)?.label ?? '捏捏';
-    const hasWax = snap.coatPercent > 15;
-    const hasLava = snap.lavaFlavor !== 'none' && snap.lavaPercent > 0;
-    const statusLabel = hasWax
-      ? `${hasLava ? '爆浆' : '脆壳'}裂度 ${snap.crackPercent}%`
-      : hasLava
-        ? '爆浆流心 · 深捏涌出'
-        : `${skinLabel} · 解压把玩`;
-
-    ctx.fillStyle = '#384057';
-    ctx.font = `700 11.5px ${FONT}`;
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(statusLabel, barX + 14, topY + barH / 2 + 0.5);
-
-    if (hasWax) {
-      const meterX = barX + 98;
-      const meterW = Math.max(18, barW - 265);
-      this.drawGradientMeter(meterX, topY + barH / 2 - 3.5, meterW, 7, snap.crackPercent);
-    }
-
-    const ico = 26;
-    const resetX = barX + barW - 8 - ico;
-    const muteX = resetX - 44;
-    const demoW = 62;
-    const demoX = muteX - demoW - 13;
-    const btnY = topY + (barH - ico) / 2;
-
-    this.roundRectPath(demoX, btnY, demoW, ico, 13);
-    ctx.fillStyle = '#fff0d9';
-    ctx.fill();
-    ctx.fillStyle = '#c4581f';
-    ctx.font = `700 11.5px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('✨ 爆浆捏', demoX + demoW / 2, btnY + ico / 2 + 0.5);
-    this.hitRegions.push({
-      x: demoX,
-      y: topY,
-      w: demoW,
-      h: barH,
-      onClick: () => this.confirmChange('换成爆浆年糕试捏？', () => {
-        this.app.prepareQuickShowcaseSquishy();
-        this.showToast('已换上全新爆浆芝士脆皮年糕！');
-      }),
-    });
-
-    this.drawMiniVectorButton(muteX, btnY, ico, snap.muted ? 'mute' : 'audio', !snap.muted);
-    this.hitRegions.push({ x: muteX - 9, y: topY, w: 44, h: barH, onClick: () => this.app.toggleMute() });
-
-    this.drawMiniVectorButton(resetX, btnY, ico, 'reset', false);
-    this.hitRegions.push({
-      x: resetX - 9,
-      y: topY,
-      w: 44,
-      h: barH,
-      onClick: () => this.confirmChange('重新制作？', () => this.app.resetAll()),
-    });
+    this.actionButton(x, y, side, '存到货架', () => this.saveRecipe());
+    const sealed = snap.packSealPercent >= 100;
+    const amount = snap.saleValuation.totalCoins;
+    const text = sealed ? `卖出 · +${amount} 金币` : `一键封口 · 估价 ${amount}`;
+    this.actionButton(x + side + 10, y, w - side - 10, text, () => {
+      this.toastText = '';
+      if (sealed) this.app.sellCurrentPackedSquishy();
+      else this.app.quickSealPackage();
+    }, true);
   }
 
   private drawMakeBottomDock(snap: WorkshopSnapshot, bottomY: number): void {
@@ -839,46 +647,24 @@ export class WeChatCanvasUI {
     const stepIdx = MAKE_STEPS.findIndex((s) => s.id === snap.makeStep);
 
     if (snap.makeStep === 'squeeze') {
-      const btnH = 44;
-      const y = bottomY - btnH - 6;
-      const btns = [
-        { label: '再做一个', primary: false, w: 88, fn: () => this.confirmChange('重新制作？', () => this.app.resetAll()) },
-        {
-          label: `📦 打包卖货`,
-          primary: true,
-          w: 126,
-          fn: () => {
-            this.app.setTab('pack');
-            this.showToast('挑一款漂亮包装并横滑封口，即可卖给顾客赚金币！');
-          },
-        },
-        { label: '自由把玩', primary: false, w: 98, fn: () => this.app.setTab('play') },
-      ];
-      const totalW = btns.reduce((s, b) => s + b.w, 0) + 18;
-      let bx = (W - totalW) / 2;
-      for (const b of btns) {
-        if (b.primary) {
-          this.drawSoftCard(bx, y, b.w, btnH, 22, '#50323a', '#50323a');
-        } else {
-          this.drawSoftCard(bx, y, b.w, btnH, 22, '#ffffff', 'rgba(255,255,255,1)');
-        }
-        ctx.fillStyle = b.primary ? '#ffffff' : '#50323a';
-        ctx.font = `700 12.8px ${FONT}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(b.label, bx + b.w / 2, y + btnH / 2 + 0.5);
-        this.hitRegions.push({ x: bx, y, w: b.w, h: btnH, onClick: b.fn });
-        bx += b.w + 9;
-      }
+      const w = Math.min(W - 24, 420), x = (W - w) / 2, y = bottomY - 52;
+      const side = Math.floor(w * .29);
+      this.actionButton(x, y, side, '存到货架', () => this.saveRecipe());
+      this.actionButton(x + side + 8, y, side, '打包卖货', () => this.app.setTab('pack'));
+      this.actionButton(x + side * 2 + 16, y, w - side * 2 - 16, '去把玩', () => this.app.setTab('play'), true);
       return;
     }
 
-    const trayH = 78;
-    const trayY = bottomY - trayH - 57;
+    // Keep the finish controls under the same finger when the swatches disappear.
+    const noTray = snap.makeStep === 'demold' || (snap.makeStep === 'finish' &&
+      (snap.finishRoute === 'bare' || (snap.finishRoute === 'wax' && snap.waxSubMode === 'dry')));
+    const compact = bottomY - this.metrics.capsuleTop < 580;
+    const trayH = noTray ? 0 : compact ? 66 : 80;
+    const trayY = bottomY - trayH - (snap.makeStep === 'finish' ? 109 : 59);
     const navH = 44;
     const trayW = Math.min(W - 24, 460);
     const trayX = (W - trayW) / 2;
-    const navY = trayY + trayH + 9;
+    const navY = bottomY - 50;
     const backW = Math.round(trayW * 0.3);
     const nextX = stepIdx ? trayX + backW + 10 : trayX;
     const nextW = trayX + trayW - nextX;
@@ -898,7 +684,7 @@ export class WeChatCanvasUI {
     this.drawChevron(nextX + nextW - 25, navY + 22, 1, '#fff');
     this.hitRegions.push({ x: nextX, y: navY, w: nextW, h: navH, onClick: () => this.app.stepMakeBy(1) });
 
-    this.drawSoftCard(trayX, trayY, trayW, trayH, 26, 'rgba(255, 255, 255, 0.96)', '#ffffff');
+    if (!noTray) this.drawSoftCard(trayX, trayY, trayW, trayH, 26, 'rgba(255, 255, 255, 0.96)', '#ffffff');
 
     // CONTEXTUAL FLOATING SUB-BAR ABOVE TRAY
     if (snap.makeStep === 'mix') {
@@ -940,10 +726,7 @@ export class WeChatCanvasUI {
           y: barY - 2,
           w: slotW,
           h: barH + 4,
-          onClick: () => {
-            this.app.setPigment(pg.id);
-            this.showToast(`已滴入「${pg.label}」，画圈搅拌拉花！`);
-          },
+          onClick: () => this.app.setPigment(pg.id),
         });
       });
     } else if (snap.makeStep === 'fill') {
@@ -982,14 +765,13 @@ export class WeChatCanvasUI {
       });
     } else if (snap.makeStep === 'finish') {
       const barH = 40;
-      const barY = trayY - barH - 8;
-      const routeW = snap.finishRoute === 'wax' ? 196 : 228;
-      const waxToggleW = snap.finishRoute === 'wax' ? 102 : 0;
-      const gap = snap.finishRoute === 'wax' ? 8 : 0;
-      const totalW = routeW + gap + waxToggleW;
-      const routeX = (W - totalW) / 2;
+      const barY = navY - barH - 9;
+      const routeW = Math.min(trayW - 110, 208);
+      const waxToggleW = 102, gap = 8;
+      const routeX = (W - routeW - 110) / 2;
 
-      this.drawSoftCard(routeX, barY, routeW, barH, 15, 'rgba(255,255,255,0.96)', '#ffffff');
+      const modeW = snap.finishRoute === 'wax' ? routeW : routeW + gap + waxToggleW;
+      this.drawSoftCard(routeX, barY, modeW, barH, 15, 'rgba(255,255,255,0.96)', '#ffffff');
       const routes: { id: WorkshopSnapshot['finishRoute']; label: string }[] = [
         { id: 'wax', label: '脆皮蜡壳' },
         { id: 'flock', label: '植绒手粉' },
@@ -1008,7 +790,7 @@ export class WeChatCanvasUI {
         ctx.font = `${active ? 700 : 600} 12px ${FONT}`;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(rt.label, rx2 + rw / 2, barY + barH / 2 + 0.5);
+        ctx.fillText(rt.label, rx2 + rw / 2, barY + barH / 2 + 0.5, rw - 5);
         this.hitRegions.push({
           x: rx2,
           y: barY - 2,
@@ -1018,7 +800,10 @@ export class WeChatCanvasUI {
         });
       });
 
-      if (snap.finishRoute === 'wax') {
+      if (snap.finishRoute !== 'wax') {
+        this.pill(routeX + routeW + 3, barY + 9, 1, 22, '#e4cbc5');
+        this.label(snap.finishRoute === 'flock' ? '轻拍上粉' : '保留原色', routeX + routeW + 57, barY + 21, 12, '#976039');
+      } else {
         const wxX = routeX + routeW + gap;
         this.drawSoftCard(wxX, barY, waxToggleW, barH, 15, 'rgba(255,255,255,0.96)', '#ffffff');
         const subs: { id: WorkshopSnapshot['waxSubMode']; label: string }[] = [
@@ -1049,78 +834,18 @@ export class WeChatCanvasUI {
         });
       }
     } else if (snap.makeStep === 'decorate' && snap.activeDecorTool === 'piping_bag') {
-      // Compact 2-tier Decoden Piping Nozzle + Cream Color Palette Card!
-      const palH = 66;
-      const palW = Math.min(W - 24, 376);
-      const palX = (W - palW) / 2;
-      const palY = trayY - palH - 8;
-      this.drawSoftCard(palX, palY, palW, palH, 18, 'rgba(255,255,255,0.96)', '#ffffff');
-
-      // Row 1: 5 Sculpted Piping Nozzle Buttons with bespoke vector tip icons
-      const nw = (palW - 16) / PIPING_NOZZLES.length;
-      PIPING_NOZZLES.forEach((nz, idx) => {
-        const nx = palX + 8 + idx * nw;
-        const active = snap.activeNozzleId === nz.id;
-        if (active) {
-          this.roundRectPath(nx + 1, palY + 5, nw - 2, 26, 13);
-          ctx.fillStyle = '#fdeef6';
-          ctx.fill();
-          ctx.strokeStyle = '#d84b70';
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        }
-        this.drawNozzleVectorIcon(nx + 13, palY + 18, nz.id, active ? '#cf4b8c' : '#795861');
-        ctx.fillStyle = active ? '#cf4b8c' : '#535e78';
-        ctx.font = `${active ? 700 : 600} 11.5px ${FONT}`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(nz.label.slice(0, 3), nx + 23, palY + 18.5);
-
-        this.hitRegions.push({
-          x: nx,
-          y: palY + 2,
-          w: nw,
-          h: 32,
-          onClick: () => this.app.setPipingNozzle(nz.id),
-        });
-      });
-
-      // Row 2: 6 Pastel Cream Color Dots
-      ctx.fillStyle = '#737f99';
-      ctx.font = `700 10px ${FONT}`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('奶油色', palX + 14, palY + 49);
-
-      const cStartX = palX + 58;
-      const cSlotW = (palW - 70) / CREAM_COLORS.length;
-      CREAM_COLORS.forEach((cc, idx) => {
-        const cx = cStartX + (idx + 0.5) * cSlotW;
-        const cy = palY + 49;
-        const active = snap.activeCreamColorId === cc.id;
-        if (active) {
-          ctx.beginPath();
-          ctx.arc(cx, cy, 11.5, 0, Math.PI * 2);
-          ctx.strokeStyle = '#d84b70';
-          ctx.lineWidth = 1.9;
-          ctx.stroke();
-        }
-        ctx.beginPath();
-        ctx.arc(cx, cy, 8.8, 0, Math.PI * 2);
-        ctx.fillStyle = cc.swatch;
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(0,0,0,0.12)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        this.hitRegions.push({
-          x: cStartX + idx * cSlotW,
-          y: palY + 34,
-          w: cSlotW,
-          h: 30,
-          onClick: () => this.app.setCreamColor(cc.id),
-        });
-      });
+      const nozzle = PIPING_NOZZLES.find(n => n.id === snap.activeNozzleId)!;
+      const cream = CREAM_COLORS.find(c => c.id === snap.activeCreamColorId)!;
+      const w = Math.min(trayW, 280), x = (W - w) / 2, y = trayY - 52;
+      this.drawSoftCard(x, y, w, 44, 22, '#fffcf8', '#fff');
+      this.drawNozzleVectorIcon(x + 22, y + 22, nozzle.id, '#b83657');
+      this.label(nozzle.label, x + 38, y + 23, 13, '#603740', 'left');
+      this.pill(x + 108, y + 11, 22, 22, '#efd1cc');
+      this.pill(x + 109, y + 12, 20, 20, cream.swatch);
+      this.label(cream.label, x + 138, y + 23, 13, '#603740', 'left');
+      this.label('换搭配', x + w - 32, y + 23, 13, '#aa3553', 'right');
+      this.dropArrow(x + w - 18, y + 22, '#aa3553');
+      this.hitRegions.push({ x, y, w, h: 44, onClick: () => { this.sheet = 'piping'; } });
     } else if (snap.makeStep === 'decorate' && snap.activeDecorTool === 'tweezers') {
       const featuredToppings = TOPPING_PRESETS.slice(0, 8);
       const barH = 42;
@@ -1162,55 +887,7 @@ export class WeChatCanvasUI {
       });
     }
 
-    // TEXT-ONLY ACTION TRAYS
-    if (snap.makeStep === 'demold') {
-      const msg =
-        snap.demoldPercent >= 99
-          ? '✨ 脱模完成！点下一步进入表面工艺'
-          : '向下滑动或长按屏幕，剥开软硅胶模具脱模';
-      ctx.fillStyle = snap.demoldPercent >= 99 ? '#c24788' : '#47516b';
-      ctx.font = `600 12.5px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(msg, W / 2, trayY + trayH / 2);
-      return;
-    }
-
-    if (snap.makeStep === 'finish' && snap.finishRoute === 'wax' && snap.waxSubMode === 'dry') {
-      const dryerImg = this.iconImages.get('tool_hairdryer');
-      const hasDryer = dryerImg && dryerImg.complete && dryerImg.width > 0;
-      const msg =
-        snap.dryPercent >= 85
-          ? '已吹脆！切「蘸蜡」换色可叠双层，或点下一步装饰'
-          : '按住屏幕开启吹风机，把湿亮蜡层吹干变酥脆';
-      if (hasDryer) {
-        const iconSize = 36;
-        const ix = trayX + 12;
-        const iy = trayY + (trayH - iconSize) / 2;
-        ctx.drawImage(dryerImg, ix, iy, iconSize, iconSize);
-        ctx.fillStyle = '#47516b';
-        ctx.font = `600 11.5px ${FONT}`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(msg, ix + iconSize + 8, trayY + trayH / 2);
-      } else {
-        ctx.fillStyle = '#47516b';
-        ctx.font = `600 12px ${FONT}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(msg, W / 2, trayY + trayH / 2);
-      }
-      return;
-    }
-
-    if (snap.makeStep === 'finish' && snap.finishRoute === 'bare') {
-      ctx.fillStyle = '#47516b';
-      ctx.font = `600 12.5px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('✨ 已保留纯净裸胚，点下一步去装饰或打包卖货', W / 2, trayY + trayH / 2);
-      return;
-    }
+    if (noTray) return;
 
     // SWATCH / ICON TRAY ITEMS
     type SwatchEntry = {
@@ -1231,7 +908,12 @@ export class WeChatCanvasUI {
           iconKey: `shape_${sh.id}`,
           icon: sh.icon,
           active: snap.shapeId === sh.id,
-          onClick: () => this.app.setShape(sh.id),
+          onClick: () => {
+            if (snap.shapeId === sh.id) return;
+            const change = () => this.app.setShape(sh.id);
+            if (this.app.hasDecorations()) this.confirmChange('更换模具？', change, '换模会清除表面装饰，需要重新灌胶');
+            else change();
+          },
         });
       }
     } else if (snap.makeStep === 'mix') {
@@ -1252,10 +934,7 @@ export class WeChatCanvasUI {
             fill: lv.swatch,
             active: isCur,
             badge: isCur ? `${snap.lavaPercent}%` : undefined,
-            onClick: () => {
-              this.app.injectLava(lv.id);
-              this.showToast(`已注入「${lv.label}」流心！捏破表皮会真实爆浆！`);
-            },
+            onClick: () => this.app.injectLava(lv.id),
           });
         }
       } else {
@@ -1281,13 +960,7 @@ export class WeChatCanvasUI {
           fill: gl.swatch,
           active: snap.glaze2Id ? isLayer2 : isLayer1,
           badge: snap.glaze2Id ? (isLayer2 ? '2' : isLayer1 ? '1' : undefined) : undefined,
-          onClick: () => {
-            const wasLayer2Ready = snap.canDipLayer2 && gl.id !== snap.glazeId;
-            this.app.setGlaze(gl.id);
-            if (wasLayer2Ready) {
-              this.showToast(`已切换第二层撞色「${gl.label}」，长按叠蘸双层脆皮！`);
-            }
-          },
+          onClick: () => this.app.setGlaze(gl.id),
         });
       }
     } else if (snap.makeStep === 'finish' && snap.finishRoute === 'flock') {
@@ -1320,14 +993,13 @@ export class WeChatCanvasUI {
     const cellW = (trayW - 16) / Math.max(1, items.length);
     items.forEach((it, idx) => {
       const cx = trayX + 8 + (idx + 0.5) * cellW;
-      const cy = trayY + 29;
-      const r = Math.min(19.0, cellW * 0.36);
+      const cy = trayY + (compact ? 24 : 29);
+      const r = Math.min(compact ? 17 : 21, cellW * .39);
 
       if (it.active) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, r + 3.0, 0, Math.PI * 2);
-        ctx.strokeStyle = '#d84b70';
-        ctx.lineWidth = 2.1;
+        this.pill(cx - cellW / 2 + 1, trayY + 5, cellW - 2, trayH - 10, '#ffe9eb', 17);
+        ctx.strokeStyle = '#d44d6b';
+        ctx.lineWidth = 1.6;
         ctx.stroke();
       }
 
@@ -1351,7 +1023,7 @@ export class WeChatCanvasUI {
 
       const img = it.iconKey ? this.iconImages.get(it.iconKey) : undefined;
       if (img && img.complete && img.width > 0) {
-        const drawSz = r * 1.72;
+        const drawSz = r * 2.06;
         ctx.save();
         ctx.shadowColor = 'rgba(38, 48, 82, 0.18)';
         ctx.shadowBlur = 4;
@@ -1377,11 +1049,11 @@ export class WeChatCanvasUI {
         ctx.fillText(it.badge, cx + r - bw * 0.65 + bw / 2, cy - r + 3.8);
       }
 
-      ctx.fillStyle = it.active ? '#50323a' : '#765560';
-      ctx.font = `${it.active ? 700 : 600} 11.5px ${FONT}`;
+      ctx.fillStyle = it.active ? '#a32f4b' : '#704b54';
+      ctx.font = `${it.active ? 700 : 600} 12px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(it.label, cx, trayY + 62, cellW - 2);
+      ctx.fillText(it.label, cx, trayY + trayH - (compact ? 15 : 18), cellW - 8);
 
       this.hitRegions.push({
         x: trayX + 8 + idx * cellW,
@@ -1393,60 +1065,25 @@ export class WeChatCanvasUI {
     });
   }
 
-  private drawPlayBottomDock(snap: WorkshopSnapshot, bottomY: number): void {
-    const { width: W } = this.metrics;
-    const ctx = this.ctx;
-    const barH = 60;
-    const barW = Math.min(392, W - 24);
-    const barX = (W - barW) / 2;
-    const barY = bottomY - barH - 4;
-
-    this.drawSoftCard(barX, barY, barW, barH, 30, 'rgba(255, 255, 255, 0.96)', '#ffffff');
-
-    const entries: { id: string; label: string; active: boolean; onClick: () => void }[] = [
-      ...PLAY_GESTURES.map((g) => ({
-        id: g.id,
-        label: g.label.slice(0, 2),
-        active: snap.playGesture === g.id,
-        onClick: () => this.app.setPlayGesture(g.id),
-      })),
-      {
-        id: 'flip',
-        label: '翻底',
-        active: false,
-        onClick: () => this.app.flipSquishy(),
-      },
-    ];
-
-    const slotW = (barW - 12) / entries.length;
-    entries.forEach((e, idx) => {
-      const sx = barX + 6 + idx * slotW;
-      const sy = barY + 5;
-      const sh = barH - 10;
-
-      if (e.active) {
-        this.roundRectPath(sx + 2, sy, slotW - 4, sh, 24);
-        ctx.fillStyle = '#50323a';
-        ctx.fill();
-      }
-
-      const ink = e.active ? '#ffffff' : '#58637d';
-      this.drawGestureVectorIcon(sx + slotW / 2, sy + 18, e.id, ink);
-
-      ctx.fillStyle = ink;
-      ctx.font = `${e.active ? 700 : 600} 11.5px ${FONT}`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(e.label, sx + slotW / 2, sy + 37, slotW - 4);
-
-      this.hitRegions.push({
-        x: sx,
-        y: barY,
-        w: slotW,
-        h: barH,
-        onClick: e.onClick,
-      });
-    });
+  private drawPlayBottomDock(snap: WorkshopSnapshot, bottom: number): void {
+    const { width } = this.metrics;
+    const w = Math.min(380, width - 24), x = (width - w) / 2;
+    const y = bottom - 60;
+    const toolW = Math.round(w * .45);
+    const side = (w - toolW - 12) / 2;
+    this.drawSoftCard(x, y, w, 56, 28, '#fffcf8', '#fff');
+    this.pill(x + 5, y + 5, toolW, 46, '#bd405f');
+    this.drawGestureVectorIcon(x + 25, y + 28, snap.playGesture, '#fff');
+    this.label(`手势 · ${GESTURE_GUIDES[snap.playGesture].label}`, x + 7 + toolW / 2, y + 29, 14, '#fff', 'center', toolW - 53);
+    this.dropArrow(x + toolW - 13, y + 28, '#fff');
+    this.hitRegions.push({ x, y, w: toolW + 6, h: 56, onClick: () => { this.sheet = 'gestures'; } });
+    const flipX = x + toolW + 6, saveX = flipX + side;
+    this.drawGestureVectorIcon(flipX + side / 2 - 19, y + 28, 'flip', '#673c49');
+    this.label('翻底', flipX + side / 2 + 10, y + 29, 14, '#673c49');
+    this.pill(saveX - 1, y + 18, 2, 20, '#f0deda');
+    this.label('存到货架', saveX + side / 2, y + 29, 14, '#673c49');
+    this.hitRegions.push({ x: flipX, y, w: side, h: 56, onClick: () => this.app.flipSquishy() });
+    this.hitRegions.push({ x: saveX, y, w: side, h: 56, onClick: () => this.saveRecipe() });
   }
 
   private drawShelfOverlay(snap: WorkshopSnapshot, topY: number, safeBottom: number): void {
@@ -1466,7 +1103,7 @@ export class WeChatCanvasUI {
 
     ctx.fillStyle = '#a86508';
     ctx.font = `700 11.5px ${FONT}`;
-    ctx.fillText(`🪙 ${snap.shop.coins} 金币 · ${snap.shop.rankTitle} · 已售 ${snap.shop.soldCount} 单`, px + 18, topY + 47);
+    ctx.fillText(`${snap.shop.coins} 金币 · 已售 ${snap.shop.soldCount} 单`, px + 18, topY + 47, pw - 134);
 
     const saveW = 98;
     const saveX = px + pw - saveW - 14;
@@ -1481,8 +1118,7 @@ export class WeChatCanvasUI {
       w: saveW,
       h: 44,
       onClick: () => {
-        this.app.saveCurrentToShelf();
-        this.showToast('已保存当前捏捏到货架！');
+        this.saveRecipe();
       },
     });
 
@@ -1490,7 +1126,8 @@ export class WeChatCanvasUI {
       ctx.fillStyle = '#737f99';
       ctx.font = `500 13px ${FONT}`;
       ctx.textAlign = 'center';
-      ctx.fillText('🧁 货架空空的，快去手作或打包卖货赚金币吧！', W / 2, topY + ph / 2);
+      ctx.fillText('保存喜欢的作品，随时来这里试捏', W / 2, topY + ph / 2);
+      this.actionButton(W / 2 - 75, topY + ph / 2 + 24, 150, '去制作', () => this.app.setTab('make'), true);
       return;
     }
 
@@ -1524,7 +1161,7 @@ export class WeChatCanvasUI {
       if (cy + cardH > topY + ph - 10) return;
 
       this.roundRectPath(cx, cy, cardW, cardH, 16);
-      ctx.fillStyle = '#f6f8fd';
+      ctx.fillStyle = '#fff4ee';
       ctx.fill();
       ctx.strokeStyle = 'rgba(130, 145, 185, 0.16)';
       ctx.lineWidth = 1;
@@ -1533,17 +1170,13 @@ export class WeChatCanvasUI {
       ctx.fillStyle = '#50323a';
       ctx.font = `700 12px ${FONT}`;
       ctx.textAlign = 'left';
-      ctx.fillText(rec.name.slice(0, 11), cx + 10, cy + 22, cardW - 20);
+      const icon = this.iconImages.get(`shape_${rec.shapeId}`);
+      if (icon && icon.complete && icon.width > 0) ctx.drawImage(icon, cx + 7, cy + 9, 34, 34);
+      ctx.fillText(rec.name, cx + 45, cy + 18, cardW - 52);
 
       ctx.fillStyle = '#6f7a94';
       ctx.font = `500 11.5px ${FONT}`;
-      const desc =
-        rec.lavaFlavor && rec.lavaFlavor !== 'none'
-          ? `爆浆流心 · 料 ${rec.fillings.length} 件`
-          : (rec.flockCoverage ?? 0) > 20
-            ? `植绒 ${rec.flockCoverage}% · 料 ${rec.fillings.length} 件`
-            : `脆壳 ${rec.coatCoverage ?? 0}% · 料 ${rec.fillings.length} 件`;
-      ctx.fillText(desc, cx + 10, cy + 43, cardW - 20);
+      ctx.fillText(`小料 ${rec.fillings.length} 件`, cx + 45, cy + 37, cardW - 52);
 
       // Action buttons inside shelf card: [把玩] [打包卖]
       const halfW = (cardW - 26) / 2;
@@ -1678,12 +1311,12 @@ export class WeChatCanvasUI {
   private drawGradientMeter(x: number, y: number, w: number, h: number, pct: number): void {
     const ctx = this.ctx;
     this.roundRectPath(x, y, w, h, h / 2);
-    ctx.fillStyle = '#eaeff8';
+    ctx.fillStyle = '#f5e3df';
     ctx.fill();
     if (pct > 0) {
       const grad = ctx.createLinearGradient(x, 0, x + w, 0);
-      grad.addColorStop(0, '#80a8ff');
-      grad.addColorStop(1, '#ee78b5');
+      grad.addColorStop(0, '#ffaf7c');
+      grad.addColorStop(1, '#ce4065');
       this.roundRectPath(x, y, Math.max(h, (w * pct) / 100), h, h / 2);
       ctx.fillStyle = grad;
       ctx.fill();

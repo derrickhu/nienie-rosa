@@ -1,5 +1,5 @@
 export interface Rect { x: number; y: number; w: number; h: number }
-export interface HitRegion extends Rect { onClick: () => void }
+export interface HitRegion extends Rect { backdrop?: boolean; onClick: () => void }
 
 export function contains(r: Rect, x: number, y: number): boolean {
   return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
