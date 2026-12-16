@@ -415,8 +415,8 @@ export function createToppingMesh(
 const SPRINKLE_PALETTE = ['#ff7ea8', '#7cc7ff', '#ffe066', '#98e6b8', '#c6a4ff', '#ff9f68', '#ffffff'];
 const sprinkleGeo = new THREE.CapsuleGeometry(0.011, 0.044, 4, 7);
 
-export function createSprinkleMesh(): THREE.Mesh {
-  const color = SPRINKLE_PALETTE[Math.floor(Math.random() * SPRINKLE_PALETTE.length)];
+export function createSprinkleMesh(tint?: string): THREE.Mesh {
+  const color = tint || SPRINKLE_PALETTE[Math.floor(Math.random() * SPRINKLE_PALETTE.length)];
   const mat = makeGlossMat(color, 0.18, 0.85);
   return new THREE.Mesh(sprinkleGeo, mat);
 }

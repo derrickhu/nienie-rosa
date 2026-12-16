@@ -16,6 +16,8 @@ export interface ActivePoke {
   pullVector?: THREE.Vector3;
   /** Mode for tactile shaping */
   mode: 'hold' | 'tap' | 'stretch' | 'drag' | 'rub' | 'pair';
+  /** Tangential displacement carried by the moving finger, in local space. */
+  slide?: THREE.Vector3;
   rubDistance?: number;
   pair?: { other: THREE.Vector3; amount: number };
   /** Time held in seconds (used for two-stage crispy shell yield!) */
@@ -321,19 +323,21 @@ export class SoftBodySquishy {
     }
 
     // 1.5 Step Whole-Body Spring Modes (wild 4-oscillation jelly wobble vs 3.5-second slow-rebound butter!)
-    const targetSquash = activePoke
+    const pair = activePoke?.mode === 'pair' ? activePoke.pair : undefined;
+    const slide = activePoke?.mode === 'drag' || activePoke?.mode === 'rub' ? activePoke.slide : undefined;
+    const targetSquash = pair ? -.025 - pair.amount * .29 : activePoke
       ? activePoke.mode === 'stretch' && activePoke.pullVector
         ? Math.min(0.26, activePoke.pullVector.y * 0.45)
-        : -0.14 * effectiveDepthScale * Math.min(1, activePoke.depth / .35)
+        : -(activePoke.mode === 'hold' ? .195 : .13) * effectiveDepthScale * Math.min(1, activePoke.depth / .42)
       : this.globalPlasticY;
-    const targetShearX = activePoke
+    const targetShearX = pair ? 0 : slide ? slide.x * .64 : activePoke
       ? activePoke.mode === 'stretch' && activePoke.pullVector
-        ? activePoke.pullVector.x * 0.36
+        ? activePoke.pullVector.x * 0.12
         : (activePoke.localPoint.x / hx) * -0.09
       : 0;
-    const targetShearZ = activePoke
+    const targetShearZ = pair ? 0 : slide ? slide.z * .64 : activePoke
       ? activePoke.mode === 'stretch' && activePoke.pullVector
-        ? activePoke.pullVector.z * 0.36
+        ? activePoke.pullVector.z * 0.12
         : (activePoke.localPoint.z / hz) * -0.09
       : 0;
 
@@ -361,6 +365,9 @@ export class SoftBodySquishy {
     // 2. Integrate viscoelastic soft-body substeps
     const k = this.stiffness;
     const damp = this.damping;
+    // Keep the skin attached while the finger is down. On release each material
+    // immediately returns to its own stiffness, damping and shape memory.
+    const grip = !activePoke ? 0 : activePoke.mode === 'hold' ? 115 : 242;
     const plasticRate = this.plasticity;
     const rebound = this.reboundRate;
 
@@ -379,6 +386,7 @@ export class SoftBodySquishy {
         let targetY = this.plastic[i3 + 1];
         let targetZ = this.plastic[i3 + 2];
 
+        let contact = 0;
         if (activePoke) {
           const px = activePoke.localPoint.x;
           const py = activePoke.localPoint.y;
@@ -389,19 +397,24 @@ export class SoftBodySquishy {
           const d2 = dx * dx + dy * dy + dz * dz;
           const R = activePoke.radius;
 
-          if (activePoke.mode === 'pair' && activePoke.pair) {
-            const { other, amount } = activePoke.pair;
+          if (pair) {
+            const { other, amount } = pair;
             const ox = rx - other.x, oy = ry - other.y, oz = rz - other.z;
             const near = Math.exp(-d2 / .48), far = Math.exp(-(ox * ox + oy * oy + oz * oz) / .48);
-            const pull = (far - near) * amount * .5;
+            contact = Math.max(near, far);
+            const pull = (far - near) * amount * .71;
             targetX += (other.x - px) * pull;
             targetZ += (other.z - pz) * pull;
-            targetY += (other.y - py) * pull - amount * (ry / (hy * 2)) * .26 - .07 * (near + far);
+            const bridge = Math.min(1, (near + far) * .8);
+            targetY += (other.y - py) * pull - amount * (ry / (hy * 2)) * .28 * bridge - .055 * (near + far);
           } else if (activePoke.mode === 'stretch' && activePoke.pullVector) {
             // Pull & elongate smoothly with volume-preserving lateral thinning (necking)
             const pull = activePoke.pullVector;
             const pullLen = pull.length();
-            const influence = Math.exp(-d2 / (R * R * 2.6));
+            // The underside stays on the table while the contact patch elongates.
+            const support = .18 + .82 * Math.min(1, ry / hy);
+            const influence = support * Math.exp(-d2 / (R * R * 1.9));
+            contact = influence;
             targetX += pull.x * influence;
             targetY += pull.y * influence;
             targetZ += pull.z * influence;
@@ -422,6 +435,12 @@ export class SoftBodySquishy {
 
             if (nd < 3.4) {
               const indent = Math.exp(-nd * nd * 1.42);
+              contact = indent;
+              if (slide) {
+                const weight = indent * (activePoke.mode === 'rub' ? 1.16 : .92);
+                targetX += slide.x * weight;
+                targetZ += slide.z * weight;
+              }
               const ix = activePoke.inwardDir.x * depth * indent;
               const iy = activePoke.inwardDir.y * depth * indent;
               const iz = activePoke.inwardDir.z * depth * indent;
@@ -432,13 +451,13 @@ export class SoftBodySquishy {
               // Generous Poisson outward bulge ring surrounding finger crater (juicy plump Q-弹 silicone volume!)
               // Lateral expansion already comes from volume-preserving global squash.
               // Keep the local ridge close to the finger instead of pushing both ends out.
-              const bulgeEnv = Math.exp(-Math.pow(nd - 0.94, 2) * 2.8) * depth * 0.19;
+              const bulgeEnv = Math.exp(-Math.pow(nd - 0.94, 2) * 3.5) * depth * 0.24;
               const radLen = Math.hypot(dx, dz) + 0.08;
               const bx = (dx / radLen) * bulgeEnv;
               const bz = (dz / radLen) * bulgeEnv;
               targetX += bx;
               targetZ += bz;
-              targetY += bulgeEnv * 0.28 * (ry / (hy * 2));
+              targetY += bulgeEnv * 0.54 * (ry / (hy * 2));
 
               // Sculpted deep memory-foam thumbprint crater! Captures ~95% depth in 0.35s on Slow Butter!
               if (indent > 0.14 && plasticRate > 0.02) {
@@ -465,9 +484,11 @@ export class SoftBodySquishy {
         const curY = this.disp[i3 + 1];
         const curZ = this.disp[i3 + 2];
 
-        const ax = (targetX - curX) * k - this.vel[i3] * damp;
-        const ay = (targetY - curY) * k - this.vel[i3 + 1] * damp;
-        const az = (targetZ - curZ) * k - this.vel[i3 + 2] * damp;
+        const stiffness = k + grip * contact;
+        const damping = damp + (grip > 150 ? 22 : 14) * contact;
+        const ax = (targetX - curX) * stiffness - this.vel[i3] * damping;
+        const ay = (targetY - curY) * stiffness - this.vel[i3 + 1] * damping;
+        const az = (targetZ - curZ) * stiffness - this.vel[i3 + 2] * damping;
 
         this.vel[i3] += ax * h;
         this.vel[i3 + 1] += ay * h;
@@ -531,6 +552,7 @@ export class SoftBodySquishy {
     }
 
     // 4. Write deformed positions, compute strain attribute, and recompute smooth normals for Core + Shell
+    slide?.multiplyScalar(Math.exp(-clampedDt * 9));
     this.syncGeometries(0.011 + 0.008 * surfaceState.averageCoat);
 
     return {

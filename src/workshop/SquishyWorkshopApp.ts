@@ -1,3 +1,4 @@
+import { makeGuide } from '../ui/WorkshopGuide';
 import { TouchGesture, pinchAmount } from './TouchGesture';
 import * as THREE from 'three';
 import {
@@ -9,6 +10,8 @@ import {
   LAVA_PRESETS,
   MAKE_STEPS,
   PIGMENT_PRESETS,
+  SAUCE_COLORS,
+  SPRINKLE_COLORS,
   SHAPE_PRESETS,
   SKIN_PRESETS,
   TOPPING_PRESETS,
@@ -133,10 +136,13 @@ export interface WorkshopSnapshot {
   lavaFlavor: LavaFlavorId;
   lavaPercent: number;
   fillCategory: FillingCategory;
+  decorated: boolean;
   activeDecorTool: DecorToolId;
   activeToppingId: ToppingId;
   activeNozzleId: PipingNozzleId;
   activeCreamColorId: CreamColorId;
+  sauceColor: string;
+  sprinkleColor: string;
   fillingCounts: Record<FillingId, number>;
   pourPercent: number;
   mixPercent: number;
@@ -196,6 +202,7 @@ export class SquishyWorkshopApp {
   private readonly drawingBufSize = new THREE.Vector2();
 
   private readonly fingerHalo: THREE.Mesh;
+  private readonly secondHalo: THREE.Mesh;
   private fingerHaloAlpha = 0;
 
   private readonly squishyRig = new THREE.Group();
@@ -237,6 +244,8 @@ export class SquishyWorkshopApp {
   private activeDecorTool: DecorToolId = 'piping_bag';
   private activeToppingId: ToppingId = 'bow';
   private activeNozzleId: PipingNozzleId = 'star';
+  private sauceColor = SAUCE_COLORS[0].swatch;
+  private sprinkleColor = SPRINKLE_COLORS[0].swatch;
   private activeCreamColorId: CreamColorId = 'milk_white';
   private packageStyle: PackageStyleId = 'opp_zip';
   private packSealProgress = 0;
@@ -245,7 +254,7 @@ export class SquishyWorkshopApp {
   public lookDev: LookDevParams = { ...DEFAULT_LOOKDEV };
 
   // Hands-on crafting progress states [0..1]
-  private pourProgress = 0.34;
+  private pourProgress = 0;
   private mixProgress = 0.0;
   private demoldProgress = 0.0;
   private demoldPopped = false;
@@ -267,6 +276,7 @@ export class SquishyWorkshopApp {
   private camPitch = 0.46;
   private camDist = 5.35;
   private shapeFit = 1;
+  private stretchMargin = 0;
   private targetCamYaw = 0.08;
   private targetCamPitch = 0.46;
   private targetCamDist = 4.35;
@@ -383,7 +393,8 @@ export class SquishyWorkshopApp {
     );
     this.fingerHalo.renderOrder = 6;
     this.fingerHalo.visible = false;
-    this.scene.add(this.fingerHalo);
+    this.secondHalo = this.fingerHalo.clone();
+    this.scene.add(this.fingerHalo, this.secondHalo);
 
     this.textures = loadSquishyTextures();
     this.surfaceState = new SurfaceStateMap();
@@ -557,12 +568,17 @@ export class SquishyWorkshopApp {
   }
 
   private getEffectiveAudioKind(): MaterialAudioKind {
-    if (this.surfaceState.averageFlock > 0.45) return 'mochi';
+    if (this.finishRoute === 'flock' && this.surfaceState.averageFlock > 0) return 'mochi';
     return this.getSkinPreset().audioKind;
   }
 
+  private isDipped(): boolean {
+    return (this.glaze2Id ? this.surfaceState.averageCoat2 : this.surfaceState.averageCoat) >= .995;
+  }
+
   private canDipLayer2Now(): boolean {
-    return this.surfaceState.averageCoat >= 0.55 && this.surfaceState.averageDryness >= 0.65;
+    return !this.glaze2Id && this.waxSubMode === 'dry' &&
+      this.surfaceState.averageCoat >= .995 && this.surfaceState.averageDryness >= .995;
   }
 
   private upgradeSceneWithLoadedModels(): void {
@@ -658,15 +674,18 @@ export class SquishyWorkshopApp {
     this.cancelInput?.();
     this.audio.unlock();
     if (this.tab === 'make' && this.makeStep === step) return;
+    if (this.canvasUI) {
+      const from = MAKE_STEPS.findIndex(s => s.id === this.makeStep);
+      const to = MAKE_STEPS.findIndex(s => s.id === step);
+      if (to > from && (to !== from + 1 || !makeGuide(this.getSnapshot()).next)) return;
+    }
     this.tab = 'make';
     this.makeStep = step;
+    if (step !== 'squeeze') this.targetRigFlipX = 0;
     this.audio.stopAllLoops();
     this.isStirring = false;
     this.isPattingFlock = false;
 
-    if (step !== 'mold' && this.pourProgress < 0.99) {
-      this.pourProgress = 1.0;
-    }
     // Later steps already hide the mold. Keep the actual peel progress for a return visit.
     if (step === 'finish' && this.finishRoute === 'wax' && this.waxSubMode === 'dip') {
       this.dipSubmerge = -0.95;
@@ -698,7 +717,12 @@ export class SquishyWorkshopApp {
     this.updateCameraFramingForState();
     this.packagingRig.fitShape(preset.halfExtents);
     if (this.makeStep === 'mold') {
-      this.pourProgress = 0.28;
+      this.surfaceState.reset();
+      this.tabletopPhysics.clear();
+      this.glaze2Id = null;
+      this.waxSubMode = 'dip';
+      this.mixProgress = 0;
+      this.pourProgress = 0;
       this.demoldProgress = 0;
       this.demoldPopped = false;
     }
@@ -745,7 +769,6 @@ export class SquishyWorkshopApp {
     const dir = new THREE.Vector3((Math.random() - 0.5) * 0.6, 1.0, (Math.random() - 0.5) * 0.4).normalize();
     this.surfaceState.applySwirl(dir, 0.55, 0.36, this.stirPhase);
     this.surfaceState.commitIfDirty();
-    this.mixProgress = Math.min(1, Math.max(this.mixProgress, this.surfaceState.averageSwirl * 1.45));
     this.audio.playCharmPlop(0);
     this.emitSnapshot(true);
   }
@@ -777,30 +800,30 @@ export class SquishyWorkshopApp {
   public setFinishRoute(route: FinishRoute): void {
     this.audio.unlock();
     this.audio.stopAllLoops();
+    if (this.finishRoute === route) return;
+    if (this.finishRoute === 'wax') this.surfaceState.clearWaxCoats();
+    if (this.surfaceState.averageFlock > 0) this.surfaceState.fillFlocked(0);
+    this.glaze2Id = null;
     this.finishRoute = route;
     if (route === 'wax') {
       this.waxSubMode = 'dip';
       this.dipSubmerge = -0.95;
-      const activeGlaze = this.glaze2Id ? this.getGlazeById(this.glaze2Id) : this.getGlazePreset();
-      this.dipBowl.setColor(activeGlaze.wetColor);
-    } else if (route === 'bare') {
-      this.surfaceState.clearWaxCoats();
-      this.glaze2Id = null;
+      const glaze = this.getGlazePreset();
+      this.dipBowl.setColor(glaze.wetColor);
+      this.softBody.brittleness = glaze.brittleness;
     }
     this.updateCameraFramingForState();
     this.emitSnapshot(true);
   }
 
   public setWaxSubMode(mode: WaxSubMode): void {
+    if (mode === 'dry' && !this.isDipped()) return;
+    if (this.finishRoute !== 'wax') this.setFinishRoute('wax');
     this.audio.unlock();
     this.audio.stopAllLoops();
-    this.finishRoute = 'wax';
     this.waxSubMode = mode;
     if (mode === 'dip') {
       this.dipSubmerge = -0.95;
-    } else if (mode === 'dry' && this.surfaceState.averageCoat < 0.2) {
-      this.surfaceState.applyDip(1.25, 0.92, this.elapsed);
-      this.surfaceState.commitIfDirty();
     }
     this.updateCameraFramingForState();
     this.emitSnapshot(true);
@@ -810,7 +833,8 @@ export class SquishyWorkshopApp {
     this.audio.unlock();
     const preset = this.getGlazeById(glazeId);
 
-    if (this.canDipLayer2Now() && glazeId !== this.glazeId) {
+    if (this.glaze2Id || (this.canDipLayer2Now() && glazeId !== this.glazeId)) {
+      if (glazeId === this.glazeId || glazeId === this.glaze2Id) return;
       this.glaze2Id = glazeId;
       this.waxSubMode = 'dip';
       this.dipSubmerge = -0.95;
@@ -926,6 +950,16 @@ export class SquishyWorkshopApp {
     this.emitSnapshot(true);
   }
 
+  public setDecorColor(tool: 'sauce_bottle' | 'sprinkle_shaker', swatch: string): void {
+    if (tool === 'sauce_bottle') {
+      this.sauceColor = swatch;
+      this.drizzleManager.setSauceColor(swatch);
+    } else {
+      this.sprinkleColor = swatch;
+    }
+    this.emitSnapshot(true);
+  }
+
   public setDecorTool(tool: DecorToolId): void {
     this.audio.unlock();
     this.activeDecorTool = tool;
@@ -1008,6 +1042,8 @@ export class SquishyWorkshopApp {
     this.skinId = 'water_jelly';
     this.pigmentId = 'butter_yellow';
     this.finishRoute = 'wax';
+    this.makeStep = 'squeeze';
+    this.waxSubMode = 'dry';
     this.glazeId = 'pink_sugar';
     this.glaze2Id = 'lemon_glaze';
     this.lavaFlavor = 'cheese';
@@ -1091,7 +1127,9 @@ export class SquishyWorkshopApp {
     this.lavaSystem.configure(null, 0);
     this.finishRoute = 'wax';
     this.waxSubMode = 'dip';
-    this.pourProgress = 0.34;
+    this.fillCategory = 'pets';
+    this.activeDecorTool = 'piping_bag';
+    this.pourProgress = 0;
     this.mixProgress = 0.0;
     this.demoldProgress = 0.0;
     this.demoldPopped = false;
@@ -1126,7 +1164,7 @@ export class SquishyWorkshopApp {
       finishTag = `双层${this.getGlazeById(this.glaze2Id).label}`;
     } else if (this.surfaceState.averageCoat > 0.2) {
       finishTag = this.getGlazePreset().label;
-    } else if (this.surfaceState.averageFlock > 0.25) {
+    } else if (this.finishRoute === 'flock' && this.surfaceState.averageFlock > 0) {
       finishTag = this.getFlockPreset().label;
     }
 
@@ -1167,6 +1205,8 @@ export class SquishyWorkshopApp {
     this.shapeId = SHAPE_PRESETS.some((s) => s.id === rec.shapeId) ? rec.shapeId : 'rice_cake';
     this.skinId = SKIN_PRESETS.some((s) => s.id === rec.skinId) ? rec.skinId : 'water_jelly';
     this.pigmentId = rec.pigmentId ?? 'ice_blue';
+    this.makeStep = 'squeeze';
+    this.waxSubMode = rec.coatCoverage > 15 ? 'dry' : 'dip';
     this.finishRoute = rec.finishRoute ?? 'wax';
     this.glazeId = rec.glazeId;
     this.glaze2Id = rec.glaze2Id ?? null;
@@ -1210,7 +1250,7 @@ export class SquishyWorkshopApp {
     } else if (rec.coatCoverage > 15) {
       this.surfaceState.fillCoatedAndDried(rec.coatCoverage / 100, Math.max(0.85, rec.dryness / 100));
     }
-    if ((rec.flockCoverage ?? 0) > 15) {
+    if ((rec.flockCoverage ?? 0) > 0 && rec.finishRoute === 'flock') {
       this.surfaceState.fillFlocked((rec.flockCoverage ?? 85) / 100);
     }
 
@@ -1232,7 +1272,7 @@ export class SquishyWorkshopApp {
     return {
       shapeId: this.shapeId,
       skinId: this.skinId,
-      swirlPercent: Math.round(Math.min(1, Math.max(this.mixProgress, this.surfaceState.averageSwirl * 1.45)) * 100),
+      swirlPercent: Math.round(this.mixProgress * 100),
       charmCount: this.charms.length,
       lavaFlavor: this.lavaFlavor,
       lavaLevel: Math.round(this.lavaLevel * 100),
@@ -1364,7 +1404,7 @@ export class SquishyWorkshopApp {
   }
 
   private placeSprinkleAtRest(restPos: THREE.Vector3, silent = false): void {
-    const mesh = createSprinkleMesh();
+    const mesh = createSprinkleMesh(silent ? undefined : this.sprinkleColor);
     const boundVert = this.softBody.findClosestVertex(restPos);
     const n = this.softBody.sampleNormalByVertex(boundVert, new THREE.Vector3());
     const [hx, hy, hz] = this.softBody.meshData.halfExtents;
@@ -1394,7 +1434,9 @@ export class SquishyWorkshopApp {
   }
 
   private updateCameraFramingForState(): void {
-    // The rack and wrapping station already occupy the back of the table.
+    // Taller moulds need clearance under the gesture cue and above the palette.
+    const [, halfHeight, halfDepth] = this.softBody.meshData.halfExtents;
+    const tall = this.canvasUI ? Math.max(0, halfHeight - .38) : 0;
     this.envRig.setPropsVisible(this.tab === 'play' ||
       (this.tab === 'make' && this.makeStep !== 'decorate' && this.makeStep !== 'finish'));
     if (this.tab === 'play' || (this.tab === 'make' && this.makeStep === 'squeeze')) {
@@ -1417,27 +1459,27 @@ export class SquishyWorkshopApp {
         this.targetCamYaw = -.17;
         this.targetCamPitch = .69;
         this.targetCamDist = 5.35;
-        this.targetCamLook.set(0, Math.max(0.70, this.softBody.meshData.halfExtents[1] + 0.28), 0);
+        this.targetCamLook.set(0, Math.max(.70, halfHeight + .28) + tall * .48, 0);
         break;
       case 'mix':
         this.targetCamYaw = -.16;
         this.targetCamPitch = .73;
         this.targetCamDist = 5.32;
-        this.targetCamLook.set(0, 0.48, 0);
+        this.targetCamLook.set(0, .48 + tall, 0);
         break;
       case 'fill':
       case 'demold':
         this.targetCamYaw = -.16;
         this.targetCamPitch = .61;
         this.targetCamDist = 5.32;
-        this.targetCamLook.set(0, 0.48, 0);
+        this.targetCamLook.set(0, .48 + tall, 0);
         break;
       case 'finish':
         if (this.finishRoute === 'wax' && this.waxSubMode === 'dip') {
           this.targetCamYaw = 0.08;
           this.targetCamPitch = 0.44;
-          this.targetCamDist = 5.15;
-          this.targetCamLook.set(0, 0.58, 0);
+          this.targetCamDist = this.canvasUI ? 5.55 + tall * 2.4 : 5.15;
+          this.targetCamLook.set(0, this.canvasUI ? .66 + tall * .85 : .58, 0);
         } else if (this.finishRoute === 'wax' && this.waxSubMode === 'dry') {
           this.targetCamYaw = -0.14;
           this.targetCamPitch = 0.52;
@@ -1454,7 +1496,7 @@ export class SquishyWorkshopApp {
         this.targetCamYaw = -.12;
         this.targetCamPitch = .52;
         this.targetCamDist = 5.15;
-        this.targetCamLook.set(0, 0.60, 0);
+        this.targetCamLook.set(0, this.canvasUI ? .43 - Math.max(0, halfDepth - .62) * .36 + tall * .44 : .60, 0);
         break;
     }
   }
@@ -1474,8 +1516,12 @@ export class SquishyWorkshopApp {
   }
 
   private getRestPointFromHit(hit: THREE.Intersection): THREE.Vector3 {
-    if (hit.face) {
-      return this.softBody.getRestPositionByVertex(hit.face.a, new THREE.Vector3());
+    // Interpolate the same point on the undeformed triangle, even while it stretches.
+    const { face, barycoord } = hit;
+    if (face && barycoord) {
+      const out = this.softBody.getRestPositionByVertex(face.a, new THREE.Vector3()).multiplyScalar(barycoord.x);
+      out.addScaledVector(this.softBody.getRestPositionByVertex(face.b), barycoord.y);
+      return out.addScaledVector(this.softBody.getRestPositionByVertex(face.c), barycoord.z);
     }
     return this.squishyRig.worldToLocal(hit.point.clone());
   }
@@ -1655,7 +1701,7 @@ export class SquishyWorkshopApp {
 
     // 2. DEMOLD STEP
     if (this.tab === 'make' && this.makeStep === 'demold') {
-      if (this.demoldProgress < 0.99) {
+      if (!this.demoldPopped) {
         this.audio.playSquishPress(panX, 'jelly');
       } else {
         const hit = this.raycastSquishy(clientX, clientY);
@@ -1673,7 +1719,7 @@ export class SquishyWorkshopApp {
           return;
         }
         if (this.waxSubMode === 'dry') {
-          this.audio.setHairdryerBlowing(true);
+          if (this.surfaceState.averageDryness < .995) this.audio.setHairdryerBlowing(true);
           return;
         }
       } else if (this.finishRoute === 'flock') {
@@ -1690,17 +1736,19 @@ export class SquishyWorkshopApp {
 
     // 4. DECORATE STEP
     if (this.tab === 'make' && this.makeStep === 'decorate') {
-      const rect =
-        typeof this.canvas.getBoundingClientRect === 'function'
-          ? this.canvas.getBoundingClientRect()
-          : { left: 0, top: 0, width: this.viewW, height: this.viewH };
-      this.pointerNDC.x = ((clientX - rect.left) / (rect.width || this.viewW)) * 2 - 1;
-      this.pointerNDC.y = -((clientY - rect.top) / (rect.height || this.viewH)) * 2 + 1;
-      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
-      for (const [toolId, node] of this.hangingRack.toolNodes.entries()) {
-        if (this.raycaster.intersectObject(node, true).length > 0) {
-          this.setDecorTool(toolId);
-          return;
+      if (!this.canvasUI) {
+        const rect =
+          typeof this.canvas.getBoundingClientRect === 'function'
+            ? this.canvas.getBoundingClientRect()
+            : { left: 0, top: 0, width: this.viewW, height: this.viewH };
+        this.pointerNDC.x = ((clientX - rect.left) / (rect.width || this.viewW)) * 2 - 1;
+        this.pointerNDC.y = -((clientY - rect.top) / (rect.height || this.viewH)) * 2 + 1;
+        this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+        for (const [toolId, node] of this.hangingRack.toolNodes.entries()) {
+          if (this.raycaster.intersectObject(node, true).length > 0) {
+            this.setDecorTool(toolId);
+            return;
+          }
         }
       }
 
@@ -1736,7 +1784,6 @@ export class SquishyWorkshopApp {
         return;
       }
       this.stirStickTarget.copy(hit.point).add(new THREE.Vector3(0, 0.14, 0));
-      this.startLiveTactilePoke(hit, panX, matAudioKind);
       return;
     }
 
@@ -1752,6 +1799,10 @@ export class SquishyWorkshopApp {
     }
 
     if (hit) {
+      if (this.tab === 'make' && this.makeStep === 'fill') {
+        this.softBody.applyGlobalBounce(.33);
+        return;
+      }
       this.startLiveTactilePoke(hit, panX, matAudioKind);
       return;
     }
@@ -1766,9 +1817,12 @@ export class SquishyWorkshopApp {
     this.stretchPlane.setFromNormalAndCoplanarPoint(normal, hit.point);
     this.activePoke = {
       mode: 'tap', localPoint: this.stretchStartLocal.clone(), inwardDir: this.computeInwardDirection(hit),
-      radius: .38, depth: .13, holdDuration: 0,
+      radius: .42, depth: .20, holdDuration: 0,
     };
-    if (!silent) this.audio.playSquishPress(x / this.viewW * 2 - 1, this.getEffectiveAudioKind());
+    if (!silent) {
+      this.softBody.applyTapImpulse(this.activePoke.localPoint, this.activePoke.inwardDir, 1.9, .41);
+      this.audio.playSquishPress(x / this.viewW * 2 - 1, this.getEffectiveAudioKind());
+    }
   }
 
   private updateContact(x: number, y: number, dx: number, dy: number): void {
@@ -1781,23 +1835,28 @@ export class SquishyWorkshopApp {
       if (!target) return;
       if (poke.mode !== 'stretch') {
         poke.mode = 'stretch';
-        poke.radius = .68;
+        poke.radius = .60;
         poke.localPoint.copy(this.stretchStartLocal);
         poke.pullVector = new THREE.Vector3();
       }
       poke.pullVector!.copy(target).sub(this.stretchAnchorWorld)
-        .applyQuaternion(this.squishyRig.quaternion.clone().invert()).clampLength(0, .78);
+        .applyQuaternion(this.squishyRig.quaternion.clone().invert()).clampLength(0, .98);
       return;
     }
     if (mode === 'tap' || mode === 'hold') return;
     poke.mode = mode;
-    poke.radius = .48;
-    poke.depth = mode === 'rub' ? .36 : .24;
+    poke.radius = mode === 'rub' ? .56 : .48;
+    poke.depth = mode === 'rub' ? .42 : .26;
     if (!hit) return;
     poke.localPoint.lerp(this.getRestPointFromHit(hit), .72);
-    poke.inwardDir.copy(this.computeInwardDirection(hit));
+    poke.inwardDir.lerp(this.computeInwardDirection(hit), .45).normalize();
+    // Drag the gel in the direction of the swipe, even after orbiting the camera.
+    const slide = poke.slide ??= new THREE.Vector3();
+    const tangent = this.tmpV1.set(dx, -dy, 0).applyQuaternion(this.camera.quaternion)
+      .applyQuaternion(this.squishyRig.quaternion.clone().invert());
+    tangent.y = 0;
+    slide.addScaledVector(tangent, 2.5 / this.viewW).clampLength(0, mode === 'rub' ? .32 : .24);
     if (mode === 'rub') poke.rubDistance = (poke.rubDistance ?? 0) + Math.hypot(dx, dy);
-    this.softBody.applyInertialSway(THREE.MathUtils.clamp(dx * .009, -.3, .3), THREE.MathUtils.clamp(dy * .007, -.3, .3));
   }
 
   private startLiveTactilePoke(hit: THREE.Intersection, panX: number, matAudioKind: MaterialAudioKind): void {
@@ -1846,7 +1905,7 @@ export class SquishyWorkshopApp {
 
     // DEMOLD
     if (this.tab === 'make' && this.makeStep === 'demold' && !this.demoldPopped) {
-      if (dy > 0) this.advanceDemold(dy * 0.0048);
+      if (dy > 0) this.advanceDemold(dy / Math.min(158, this.viewH * .21));
       return;
     }
 
@@ -1862,7 +1921,9 @@ export class SquishyWorkshopApp {
         const dir = new THREE.Vector3(restPt.x / hx, (restPt.y - hy) / hy, restPt.z / hz).normalize();
         this.stirPhase += Math.hypot(dx, dy) * 0.012;
         this.surfaceState.applySwirl(dir, 0.56, 0.24, this.stirPhase);
-        this.mixProgress = Math.min(1, Math.max(this.mixProgress, this.surfaceState.averageSwirl * 1.65));
+        // Only stirring across the gel counts. Colour taps and the hidden underside don't count.
+        const distance = Math.min(48, Math.hypot(dx, dy));
+        this.mixProgress = Math.min(1, this.mixProgress + distance / Math.min(320, this.viewW * .74));
         this.stirStickTarget.copy(hit.point).add(new THREE.Vector3(0, 0.14, 0));
         this.softBody.applyInertialSway(dx * 0.014, dy * 0.010);
       }
@@ -1946,12 +2007,19 @@ export class SquishyWorkshopApp {
     this.drizzleManager.endStroke();
     this.audio.stopAllLoops();
     this.audio.resetCrackAccumulator();
+    // Handoff on release so the dipping finger cannot also operate the dryer.
+    if (this.tab === 'make' && this.makeStep === 'finish' && this.finishRoute === 'wax' &&
+      this.waxSubMode === 'dip' && this.isDipped()) {
+      this.setWaxSubMode('dry');
+    } else if (this.tab === 'make' && this.makeStep !== 'squeeze') {
+      this.emitSnapshot(true);
+    }
     const panX = (this.lastPointerX / Math.max(1, this.viewW)) * 2 - 1;
     const matAudioKind = this.getEffectiveAudioKind();
     const skin = this.getSkinPreset();
 
     if (this.activePoke?.mode === 'tap' && wasQuickTap) {
-      this.softBody.applyTapImpulse(this.activePoke.localPoint, this.activePoke.inwardDir, 4.6, .48);
+      this.softBody.applyTapImpulse(this.activePoke.localPoint, this.activePoke.inwardDir, heldMs < 55 ? 2.8 : 1.2, .44);
       this.softBody.applyGlobalBounce(.46);
       this.audio.triggerHaptic('light');
     } else if (this.activePoke?.mode === 'stretch' && this.activePoke.pullVector) {
@@ -2015,9 +2083,9 @@ export class SquishyWorkshopApp {
   }
 
   private computeInwardDirection(hit: THREE.Intersection): THREE.Vector3 {
-    const n = hit.face ? hit.face.normal.clone().normalize() : new THREE.Vector3(0, 1, 0);
+    const n = (hit.normal ?? hit.face?.normal)?.clone().normalize() ?? new THREE.Vector3(0, 1, 0);
     const inward = n.negate();
-    inward.y = Math.min(inward.y, -0.52);
+    inward.y = Math.cos(this.rigFlipX) < 0 ? Math.max(inward.y, .52) : Math.min(inward.y, -.52);
     return inward.normalize();
   }
 
@@ -2063,7 +2131,11 @@ export class SquishyWorkshopApp {
     const [hx, hy, hz] = this.softBody.meshData.halfExtents;
     const fit = Math.max(1, (hx + 0.20 + hz * 0.15) / 1.26, (hy + hz * 0.5) / 0.90);
     this.shapeFit += (fit - this.shapeFit) * Math.min(1, dt * 12);
-    const effectiveDist = this.camDist * portraitScale * this.shapeFit;
+    const pull = this.activePoke?.mode === 'stretch' ? this.activePoke.pullVector?.length() ?? 0 : 0;
+    const spread = Math.max(0, this.activePoke?.pair?.amount ?? 0);
+    const margin = pull * .26 + spread * .19;
+    this.stretchMargin += (margin - this.stretchMargin) * Math.min(1, dt * (margin ? 15 : 6));
+    const effectiveDist = this.camDist * portraitScale * this.shapeFit * (1 + this.stretchMargin);
 
     this.camera.position.set(
       this.camLookTarget.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * effectiveDist,
@@ -2084,7 +2156,7 @@ export class SquishyWorkshopApp {
       this.activePoke.holdDuration += dt;
       if (this.activePoke.mode === 'hold') {
         const pressure = 1 - Math.exp(-this.activePoke.holdDuration * 7);
-        this.activePoke.depth = this.gesture ? .13 + pressure * .49 : .29 + pressure * .33;
+        this.activePoke.depth = this.gesture ? .20 + pressure * .40 : .29 + pressure * .33;
         this.activePoke.radius = 0.46 + pressure * 0.22;
       }
     }
@@ -2157,8 +2229,8 @@ export class SquishyWorkshopApp {
     // Fingertip halo
     if (this.activePoke) {
       const dp = this.softBody.sampleDeformationAtRest(this.activePoke.localPoint, this.tmpV1);
-      const wp = dp.clone().applyMatrix4(this.squishyRig.matrixWorld);
-      this.fingerHalo.position.copy(wp).add(new THREE.Vector3(0, 0.03, 0));
+      this.fingerHalo.position.copy(dp).applyMatrix4(this.squishyRig.matrixWorld);
+      this.fingerHalo.position.y += .03;
       this.fingerHaloAlpha += (0.26 - this.fingerHaloAlpha) * Math.min(1, dt * 16);
       const pulse = 0.68 + Math.min(0.24, this.activePoke.holdDuration * 0.9) + Math.sin(this.elapsed * 14) * 0.06;
       this.fingerHalo.scale.setScalar(pulse);
@@ -2166,6 +2238,14 @@ export class SquishyWorkshopApp {
       this.fingerHaloAlpha += (0 - this.fingerHaloAlpha) * Math.min(1, dt * 14);
     }
     this.fingerHalo.visible = this.fingerHaloAlpha > 0.02;
+    const pair = this.activePoke?.pair;
+    this.secondHalo.visible = !!pair;
+    if (pair) {
+      const point = this.softBody.sampleDeformationAtRest(pair.other, this.tmpV1);
+      this.secondHalo.position.copy(point).applyMatrix4(this.squishyRig.matrixWorld);
+      this.secondHalo.position.y += .03;
+      this.secondHalo.scale.copy(this.fingerHalo.scale);
+    }
     (this.fingerHalo.material as THREE.MeshBasicMaterial).opacity = this.fingerHaloAlpha;
 
     // 4. Advect Internal 3D Charms
@@ -2259,7 +2339,7 @@ export class SquishyWorkshopApp {
         this.lavaInjector.group,
         this.packagingRig.group,
         this.activeToolCursor,
-        this.fingerHalo,
+        this.fingerHalo, this.secondHalo,
       ]);
     }
 
@@ -2267,6 +2347,7 @@ export class SquishyWorkshopApp {
     const prevTopVis = this.toppingsGroup.visible;
     const prevDrizVis = this.drizzleManager.group.visible;
     const prevHaloVis = this.fingerHalo.visible;
+    const prevSecondVis = this.secondHalo.visible;
     const prevCursorVis = this.activeToolCursor.visible;
     const prevMoldVis = this.siliconeMold.group.visible;
     const prevCupVis = this.pourCup.group.visible;
@@ -2280,6 +2361,7 @@ export class SquishyWorkshopApp {
     this.toppingsGroup.visible = false;
     this.drizzleManager.group.visible = false;
     this.fingerHalo.visible = false;
+    this.secondHalo.visible = false;
     this.activeToolCursor.visible = false;
     this.siliconeMold.group.visible = false;
     this.pourCup.group.visible = false;
@@ -2299,6 +2381,7 @@ export class SquishyWorkshopApp {
     this.toppingsGroup.visible = prevTopVis;
     this.drizzleManager.group.visible = prevDrizVis;
     this.fingerHalo.visible = prevHaloVis;
+    this.secondHalo.visible = prevSecondVis;
     this.activeToolCursor.visible = prevCursorVis;
     this.siliconeMold.group.visible = prevMoldVis;
     this.pourCup.group.visible = prevCupVis;
@@ -2350,7 +2433,8 @@ export class SquishyWorkshopApp {
     const isDip =
       this.tab === 'make' && this.makeStep === 'finish' && this.finishRoute === 'wax' && this.waxSubMode === 'dip';
     const isDry =
-      this.tab === 'make' && this.makeStep === 'finish' && this.finishRoute === 'wax' && this.waxSubMode === 'dry';
+      this.tab === 'make' && this.makeStep === 'finish' && this.finishRoute === 'wax' && this.waxSubMode === 'dry' &&
+      this.surfaceState.averageDryness < .995;
     const isFlock = this.tab === 'make' && this.makeStep === 'finish' && this.finishRoute === 'flock';
     const isDecorate = this.tab === 'make' && this.makeStep === 'decorate';
     const isPack = this.tab === 'pack';
@@ -2367,8 +2451,9 @@ export class SquishyWorkshopApp {
     const isPouringNow = isMold && this.pointerDown && this.pourProgress < 0.995;
     if (isMold) {
       if (isPouringNow) {
-        this.pourProgress = Math.min(1.0, this.pourProgress + dt * 0.44);
+        this.pourProgress = Math.min(1.0, this.pourProgress + dt * 0.64);
         if (this.pourProgress >= 0.995) {
+          this.pourProgress = 1;
           this.audio.setPouring(false);
           this.softBody.applyGlobalBounce(0.55);
           this.audio.playCharmPlop(0);
@@ -2395,7 +2480,7 @@ export class SquishyWorkshopApp {
     if (isMix) {
       if (!this.isStirring) {
         this.stirStickTarget.set(
-          0.66 + Math.sin(this.elapsed * 2.0) * 0.04,
+          Math.min(.66, this.softBody.meshData.halfExtents[0] * .65) + Math.sin(this.elapsed * 2.0) * 0.04,
           0.78 + Math.cos(this.elapsed * 2.4) * 0.03,
           0.16,
         );
@@ -2412,16 +2497,17 @@ export class SquishyWorkshopApp {
       this.injectorPlunge = Math.max(0, this.injectorPlunge - dt * 2.4);
       this.lavaInjector.setPlunge(this.injectorPlunge);
       const dropY = this.injectorPlunge * 0.24;
+      this.lavaInjector.group.scale.setScalar(this.canvasUI ? .67 : 1);
       this.lavaInjector.group.position.set(
-        0.18 + Math.sin(this.elapsed * 1.8) * 0.03,
-        0.92 - dropY + Math.cos(this.elapsed * 2.2) * 0.02,
+        (this.canvasUI ? .47 : .18) + Math.sin(this.elapsed * 1.8) * 0.03,
+        (this.canvasUI ? .76 : .92) - dropY + Math.cos(this.elapsed * 2.2) * 0.02,
         0.06,
       );
     }
 
     // 5. Demold hold-to-peel
     if (isDemold && this.pointerDown && !this.demoldPopped) {
-      this.advanceDemold(dt * 0.52);
+      this.advanceDemold(dt * 0.72);
     }
 
     // 6. 3D Packaging Rig in `pack` stage (hold-to-seal also works in addition to swipe!)
@@ -2445,11 +2531,16 @@ export class SquishyWorkshopApp {
     if (isDip) {
       if (this.pointerDown) {
         targetRigY = 0.22;
-        this.dipSubmerge = Math.min(1.25, this.dipSubmerge + dt * 0.92);
+        this.dipSubmerge = Math.min(1.25, this.dipSubmerge + dt * 1.46);
+        const dipped = this.isDipped();
         if (this.glaze2Id) {
-          this.surfaceState.applyDipLayer2(this.dipSubmerge, dt * 1.48, this.elapsed);
+          this.surfaceState.applyDipLayer2(this.dipSubmerge, dt * 1.86, this.elapsed);
         } else {
-          this.surfaceState.applyDip(this.dipSubmerge, dt * 1.45, this.elapsed);
+          this.surfaceState.applyDip(this.dipSubmerge, dt * 1.86, this.elapsed);
+        }
+        if (!dipped && this.isDipped()) {
+          this.audio.triggerHaptic('light');
+          this.emitSnapshot(true);
         }
         const rMat = this.dipBowl.rippleRing.material as THREE.MeshBasicMaterial;
         const p = (this.elapsed * 1.4) % 1;
@@ -2484,7 +2575,12 @@ export class SquishyWorkshopApp {
         const sweepDir = this.tmpV3
           .set(Math.sin(this.elapsed * 2.3), 0.75, Math.cos(this.elapsed * 1.9))
           .normalize();
-        this.surfaceState.applyDry(sweepDir, dt * 0.80);
+        this.surfaceState.applyDry(sweepDir, dt * 1.36);
+        if (this.surfaceState.averageDryness >= .995) {
+          this.audio.setHairdryerBlowing(false);
+          this.audio.triggerHaptic('light');
+          this.emitSnapshot(true);
+        }
       }
     }
 
@@ -2503,8 +2599,8 @@ export class SquishyWorkshopApp {
     }
 
     // 10. Hanging DIY Tool Rack
-    this.hangingRack.group.visible = isDecorate;
-    if (isDecorate) {
+    this.hangingRack.group.visible = isDecorate && !this.canvasUI;
+    if (this.hangingRack.group.visible) {
       this.hangingRack.setActiveTool(this.activeDecorTool, this.elapsed);
     }
   }
@@ -2586,13 +2682,16 @@ export class SquishyWorkshopApp {
       lavaFlavor: this.lavaFlavor,
       lavaPercent: Math.round(this.lavaLevel * 100),
       fillCategory: this.fillCategory,
+      decorated: this.hasDecorations(),
       activeDecorTool: this.activeDecorTool,
       activeToppingId: this.activeToppingId,
       activeNozzleId: this.activeNozzleId,
       activeCreamColorId: this.activeCreamColorId,
+      sauceColor: this.sauceColor,
+      sprinkleColor: this.sprinkleColor,
       fillingCounts,
       pourPercent: Math.round(this.pourProgress * 100),
-      mixPercent: Math.round(Math.min(1, Math.max(this.mixProgress, this.surfaceState.averageSwirl * 1.45)) * 100),
+      mixPercent: Math.round(this.mixProgress * 100),
       demoldPercent: Math.round(this.demoldProgress * 100),
       coatPercent: Math.round(this.surfaceState.averageCoat * 100),
       coat2Percent: Math.round(this.surfaceState.averageCoat2 * 100),

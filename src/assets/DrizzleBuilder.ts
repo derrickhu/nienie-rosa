@@ -19,30 +19,35 @@ export class DrizzleManager {
   public strokes: DrizzleStroke[] = [];
 
   private activeStroke: DrizzleStroke | null = null;
-  private readonly sauceMat: THREE.MeshPhysicalMaterial;
+  private readonly materials = new Map<string, THREE.MeshPhysicalMaterial>();
+  private sauceColor = '#32170f';
   private readonly tmpDeformed = new THREE.Vector3();
   private readonly tmpNormal = new THREE.Vector3();
 
-  constructor() {
+  private materialForStroke(): THREE.MeshPhysicalMaterial {
+    const existing = this.materials.get(this.sauceColor);
+    if (existing) return existing;
     // Authentic rich melted dark Belgian chocolate ganache (satin-gloss, never chrome-foil!)
-    this.sauceMat = new THREE.MeshPhysicalMaterial({
-      color: '#32170f',
+    const material = new THREE.MeshPhysicalMaterial({
+      color: this.sauceColor,
       roughness: 0.24,
       metalness: 0.0,
       clearcoat: 0.58,
       clearcoatRoughness: 0.22,
       envMapIntensity: 0.68,
     });
+    this.materials.set(this.sauceColor, material);
+    return material;
   }
 
   public setSauceColor(hex: string): void {
-    this.sauceMat.color.set(hex);
+    this.sauceColor = hex;
   }
 
   public beginStroke(restPoint: THREE.Vector3, squishy: SoftBodySquishy): void {
     const pts = [restPoint.clone()];
     const verts = [squishy.findClosestVertex(restPoint)];
-    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.sauceMat);
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.materialForStroke());
     this.group.add(mesh);
     this.activeStroke = {
       restPoints: pts,
@@ -138,6 +143,7 @@ export class DrizzleManager {
 
   public dispose(): void {
     this.clear();
-    this.sauceMat.dispose();
+    this.materials.forEach(mat => mat.dispose());
+    this.materials.clear();
   }
 }

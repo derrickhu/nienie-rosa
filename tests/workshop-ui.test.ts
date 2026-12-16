@@ -5,7 +5,7 @@ import type { SquishyWorkshopApp, WorkshopSnapshot } from '../src/workshop/Squis
 
 function snapshot(state: Partial<WorkshopSnapshot>): WorkshopSnapshot {
   return {
-    tab: 'make', makeStep: 'mold', shapeId: 'rice_cake', pourPercent: 34,
+    tab: 'make', makeStep: 'mold', shapeId: 'rice_cake', pourPercent: 0, fillCategory: 'pets', fillingCounts: {},
     coatPercent: 0, crackPercent: 0, shop: {}, saleValuation: {}, shelf: [],
     ...state,
   } as WorkshopSnapshot;
@@ -29,7 +29,9 @@ function mount() {
   });
   const app = {
     setTab: vi.fn(), setMakeStep: vi.fn(), flipSquishy: vi.fn(),
-    setShape: vi.fn(), hasDecorations: vi.fn(() => true), setWaxSubMode: vi.fn(),
+    setShape: vi.fn(), setFinishRoute: vi.fn(), stepMakeBy: vi.fn(), setPigment: vi.fn(),
+    setSkin: vi.fn(), setFillingCategory: vi.fn(), addFilling: vi.fn(), setDecorColor: vi.fn(),
+    setPipingNozzle: vi.fn(), setCreamColor: vi.fn(), setActiveTopping: vi.fn(),
   };
   const ui = new WeChatCanvasUI(app as unknown as SquishyWorkshopApp);
   function tap(x: number, y: number, cancelled = false) {
@@ -42,16 +44,16 @@ function mount() {
     if (!pt) throw new Error(`找不到按钮「${label}」`);
     return tap(pt[0], pt[1], cancel);
   }
-  return { app, ui, tap, choose };
+  return { app, ui, tap, choose, labels };
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('微信工作台', () => {
   it('立体确认按钮按下时保持原命中区，滑出后回到原点也不覆盖进度', () => {
-    const { app, ui, tap, choose } = mount();
-    ui.render(snapshot({}));
-    tap(100, 594);
+    const { app, ui, choose } = mount();
+    ui.render(snapshot({ decorated: true }));
+    choose('吐司砖');
     const x = 300, y = 370;
     expect(ui.beginPress(x, y)).toBe(true);
     ui.movePress(80, y);
@@ -63,40 +65,116 @@ describe('微信工作台', () => {
     ui.dispose();
   });
 
-  it('切到吹干时保留工艺切换位置，空出的空间交还给模型', () => {
-    const { app, ui, tap, choose } = mount();
-    ui.render(snapshot({ makeStep: 'finish', finishRoute: 'wax', waxSubMode: 'dip' }));
-    choose('吹干');
-    expect(app.setWaxSubMode).toHaveBeenCalledWith('dry');
-    ui.render(snapshot({ makeStep: 'finish', finishRoute: 'wax', waxSubMode: 'dry' }));
+  it('蘸蜡和吹干按顺序开放，选第二层后再次锁住下一步', () => {
+    const { app, ui, tap, choose, labels } = mount();
+    const wax = snapshot({ makeStep: 'finish', finishRoute: 'wax', waxSubMode: 'dip' });
+    ui.render(wax);
+    expect(labels.has('吹干')).toBe(false);
+    expect(labels.has('去装饰')).toBe(false);
+    expect(labels.has('樱花粉脆')).toBe(true);
+    ui.render({ ...wax, coatPercent: 100 });
+    expect(labels.has('松手换吹风机')).toBe(true);
+    const dry = { ...wax, waxSubMode: 'dry' as const, coatPercent: 100, dryPercent: 55 };
+    ui.render(dry);
+    expect(labels.has('吹干')).toBe(true);
+    expect(labels.has('樱花粉脆')).toBe(false);
     expect(tap(180, 510)).toBe(false);
-    tap(45, 594);
-    expect(app.setWaxSubMode).toHaveBeenLastCalledWith('dip');
+    ui.render({ ...dry, dryPercent: 100, canDipLayer2: true });
+    expect(labels.has('樱花粉脆')).toBe(true);
+    choose('去装饰');
+    expect(app.stepMakeBy).toHaveBeenCalledWith(1);
+    ui.render({ ...wax, glaze2Id: 'lemon_glaze', coatPercent: 100, coat2Percent: 23 });
+    expect(labels.has('去装饰')).toBe(false);
+    expect(labels.has('长按捏捏叠色')).toBe(true);
     ui.dispose();
   });
 
-  it('取消或点击遮罩不会跳步，面板内空白也不会触发灌胶', () => {
+  it('从进度表只能回退，菜单不能提前卖货，空白和取消都不会触发制作', () => {
     const { app, ui, tap, choose } = mount();
     ui.render(snapshot({}));
-    choose('长按倒胶');
+    choose('1/7  灌模');
     expect(tap(120, 206)).toBe(true);
-    choose('埋料', true);
-    tap(80, 90);
+    choose('加料', true);
+    choose('加料');
     expect(app.setMakeStep).not.toHaveBeenCalled();
+    tap(80, 90);
     expect(tap(190, 320)).toBe(false);
-    choose('长按倒胶');
-    choose('埋料');
-    expect(app.setMakeStep).toHaveBeenCalledWith('fill');
+    choose('菜单');
+    choose('卖货');
+    expect(app.setTab).not.toHaveBeenCalled();
+    choose('×');
+    ui.render(snapshot({ makeStep: 'demold', demoldPercent: 50 }));
+    choose('4/7  脱模');
+    choose('加料');
+    expect(app.setMakeStep).toHaveBeenCalledExactlyOnceWith('fill');
+    ui.dispose();
+  });
+
+  it('上排选胶体，下排选色，中央可搅拌，未完成时没有下一步', () => {
+    const { app, ui, tap, choose, labels } = mount();
+    ui.render(snapshot({ makeStep: 'mix', mixPercent: 73, pigmentId: 'ice_blue' }));
+    expect(labels.get('星光流沙')![1]).toBeLessThan(200);
+    expect(labels.get('樱花粉')![1]).toBeGreaterThan(450);
+    choose('星光流沙');
+    choose('樱花粉');
+    expect(app.setSkin).toHaveBeenCalledWith('glitter_slime');
+    expect(app.setPigment).toHaveBeenCalledWith('sakura_pink');
+    expect(tap(150, 310)).toBe(false);
+    expect(labels.has('去加料')).toBe(false);
+    ui.render(snapshot({ makeStep: 'mix', mixPercent: 100 }));
+    choose('去加料');
+    expect(app.stepMakeBy).toHaveBeenCalledWith(1);
+    ui.dispose();
+  });
+
+  it('工具只带出自己的选项，加料可重复且可跳过', () => {
+    const { app, ui, choose, labels } = mount();
+    const fill = snapshot({ makeStep: 'fill' });
+    ui.render(fill);
+    expect(labels.has('不加料，去脱模')).toBe(true);
+    choose('企鹅');
+    choose('企鹅');
+    expect(app.addFilling).toHaveBeenCalledTimes(2);
+    choose('流心');
+    expect(app.setFillingCategory).toHaveBeenCalledWith('lava');
+    ui.render({ ...fill, fillCategory: 'lava', lavaPercent: 45 });
+    expect(labels.has('企鹅')).toBe(false);
+    expect(labels.has('拉丝芝士')).toBe(true);
+    expect(labels.has('去脱模')).toBe(true);
+    ui.dispose();
+  });
+
+  it('花嘴、奶油色、淋酱、撒糖和饰品无需弹窗，切换后旧选项失效', () => {
+    const { app, ui, choose, labels } = mount();
+    const decor = snapshot({ makeStep: 'decorate', activeDecorTool: 'piping_bag' });
+    ui.render(decor);
+    choose('玫瑰旋嘴');
+    choose('草莓');
+    expect(app.setPipingNozzle).toHaveBeenCalledWith('rose');
+    expect(app.setCreamColor).toHaveBeenCalledWith('strawberry_pink');
+    ui.render({ ...decor, activeDecorTool: 'sauce_bottle' });
+    expect(labels.has('草莓')).toBe(false);
+    choose('莓果');
+    expect(app.setDecorColor).toHaveBeenCalledWith('sauce_bottle', '#ce2757');
+    ui.render({ ...decor, activeDecorTool: 'sprinkle_shaker' });
+    expect(labels.has('莓果')).toBe(false);
+    choose('彩虹');
+    expect(app.setDecorColor).toHaveBeenCalledWith('sprinkle_shaker', '');
+    ui.render({ ...decor, activeDecorTool: 'tweezers', decorated: true });
+    expect(labels.has('彩虹')).toBe(false);
+    choose('糖草莓');
+    expect(app.setActiveTopping).toHaveBeenCalledWith('strawberry');
+    expect(labels.has('完成，去试捏')).toBe(true);
     ui.dispose();
   });
 
   it('换模时已有的装饰受确认框保护', () => {
-    const { app, ui, tap, choose } = mount();
-    ui.render(snapshot({}));
-    tap(100, 594);
+    const { app, ui, choose } = mount();
+    ui.render(snapshot({ decorated: true }));
+    choose('吐司砖');
     choose('取消');
     expect(app.setShape).not.toHaveBeenCalled();
-    tap(100, 594);
+    choose('吐司砖');
     choose('确认替换');
     expect(app.setShape).toHaveBeenCalledExactlyOnceWith('loaf');
     ui.dispose();
@@ -120,7 +198,7 @@ describe('微信工作台', () => {
     expect(makeGuide(wax).percent).toBe(31);
     expect(makeGuide({ ...wax, waxSubMode: 'dry' }).percent).toBe(48);
     expect(makeGuide(snapshot({ pourPercent: 100 })).hint).toContain('灌满');
-    expect(makeGuide(snapshot({ makeStep: 'demold', demoldPercent: 100 })).hint).toContain('试');
+    expect(makeGuide(snapshot({ makeStep: 'demold', demoldPercent: 100 })).next).toBe('选表面工艺');
   });
 
   it('爆浆提示仅出现在有流心和脆皮的深捏状态', () => {

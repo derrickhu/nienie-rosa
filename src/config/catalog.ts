@@ -259,6 +259,23 @@ export const CREAM_COLORS: CreamColorPreset[] = [
   { id: 'choco_mousse',    label: '可可', swatch: '#8f5e4b', color: '#875744' },
 ];
 
+export const SAUCE_COLORS = [
+  { label: '黑巧', swatch: '#32170f' },
+  { label: '莓果', swatch: '#ce2757' },
+  { label: '焦糖', swatch: '#d5772b' },
+  { label: '青抹茶', swatch: '#66944b' },
+  { label: '白巧', swatch: '#fff1d1' },
+];
+
+export const SPRINKLE_COLORS = [
+  { label: '彩虹', swatch: '' },
+  { label: '桃粉', swatch: '#ff7ea8' },
+  { label: '海蓝', swatch: '#7cc7ff' },
+  { label: '柠黄', swatch: '#ffe066' },
+  { label: '青绿', swatch: '#98e6b8' },
+  { label: '葡萄', swatch: '#c6a4ff' },
+];
+
 /** 3 款 3D 包装风格（透明自封袋支持封口后隔袋揉捏！） */
 export const PACKAGE_STYLES: PackageStylePreset[] = [
   {

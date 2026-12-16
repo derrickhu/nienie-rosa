@@ -101,3 +101,41 @@ describe('脆壳与接触反馈', () => {
     expect(surface.averageCrack).toBe(0);
   });
 });
+
+describe('接触区随手势变形', () => {
+  it.each([30, 60, 120])('%i Hz 下双指捏合收窄鼓起，分开则变宽变薄', hz => {
+    function profile(amount: number) {
+      const { body, surface, matrix, contact } = sample();
+      const p = contact();
+      p.mode = 'pair';
+      p.localPoint.x = -.45;
+      p.pair = { other: new Vector3(.45, p.localPoint.y, 0), amount };
+      for (let i = 0; i < hz / 6; i++) body.step(1 / hz, p, surface, matrix);
+      body.coreGeometry.computeBoundingBox();
+      const size = body.coreGeometry.boundingBox!.getSize(new Vector3());
+      expect(surface.averageCrack).toBe(0);
+      surface.dispose();
+      return size;
+    }
+    const pinch = profile(-.5), spread = profile(.5);
+    expect(pinch.x).toBeLessThan(1.9);
+    expect(pinch.y).toBeGreaterThan(.75);
+    expect(spread.x).toBeGreaterThan(2.1);
+    expect(spread.y).toBeLessThan(.65);
+  });
+
+  it('手指推揉带动胶面，静止后切向位移衰减', () => {
+    const { body, surface, matrix, contact } = sample();
+    const p = contact();
+    p.mode = 'drag';
+    p.slide = new Vector3(.24, 0, 0);
+    const index = body.findClosestVertex(p.localPoint);
+    const x = body.coreGeometry.attributes.position.getX(index);
+    for (let i = 0; i < 6; i++) body.step(1 / 60, p, surface, matrix);
+    expect(body.coreGeometry.attributes.position.getX(index) - x).toBeGreaterThan(.08);
+    for (let i = 0; i < 30; i++) body.step(1 / 60, p, surface, matrix);
+    expect(p.slide.length()).toBeLessThan(.01);
+    expect(surface.averageCrack).toBe(0);
+    surface.dispose();
+  });
+});

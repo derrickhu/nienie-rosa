@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DrizzleManager } from '../src/assets/DrizzleBuilder';
 import * as THREE from 'three';
 import { createSquishyGeometry, dirToOctUV, octUVToDir } from '../src/physics/SquishyGeometry';
 import { SurfaceStateMap } from '../src/materials/SurfaceStateMap';
@@ -260,5 +261,25 @@ describe('v4.0 Lava Ooze, 5 Piping Nozzles & Shop Order Valuation', () => {
     expect(matched.totalCoins).toBeGreaterThan(unmatched.totalCoins);
     expect(matched.stars).toBeGreaterThanOrEqual(4);
     expect(giftBoxed.totalCoins).toBeGreaterThan(matched.totalCoins);
+  });
+});
+
+describe('淋酱配色', () => {
+  it('每笔保留独立的颜色，相同酱色可复用材质', () => {
+    const soft = new SoftBodySquishy(SHAPE_PRESETS[0], SKIN_PRESETS[0]);
+    const drizzle = new DrizzleManager();
+    function stroke(color: string) {
+      drizzle.setSauceColor(color);
+      drizzle.beginStroke(new THREE.Vector3(0, .7, 0), soft);
+      drizzle.extendStroke(new THREE.Vector3(.25, .7, 0), soft);
+      drizzle.endStroke();
+      return drizzle.strokes[drizzle.strokes.length - 1].mesh.material as THREE.MeshPhysicalMaterial;
+    }
+    const cocoa = stroke('#32170f');
+    const fruit = stroke('#ce2757');
+    expect(cocoa.color.getHexString()).toBe('32170f');
+    expect(fruit.color.getHexString()).toBe('ce2757');
+    expect(stroke('#32170f')).toBe(cocoa);
+    drizzle.dispose();
   });
 });
