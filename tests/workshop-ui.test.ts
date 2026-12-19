@@ -29,6 +29,7 @@ function mount() {
   });
   const app = {
     setTab: vi.fn(), setMakeStep: vi.fn(), flipSquishy: vi.fn(), replaySqueeze: vi.fn(),
+    undoChoice: vi.fn(), setGlaze: vi.fn(), setFlockColor: vi.fn(), injectLava: vi.fn(),
     setShape: vi.fn(), setFinishRoute: vi.fn(), stepMakeBy: vi.fn(), setPigment: vi.fn(),
     setSkin: vi.fn(), setFillingCategory: vi.fn(), addFilling: vi.fn(), setDecorColor: vi.fn(),
     setPipingNozzle: vi.fn(), setCreamColor: vi.fn(), setActiveTopping: vi.fn(),
@@ -75,6 +76,52 @@ describe('微信工作台', () => {
     expect(app.setShape).not.toHaveBeenCalled();
     choose('确认替换');
     expect(app.setShape).toHaveBeenCalledExactlyOnceWith('loaf');
+    ui.dispose();
+  });
+
+  it('完成一层才可叠色，二层和植绒锁住冲突选择，撤回支持取消', () => {
+    const { app, ui, choose, labels } = mount();
+    const wax = snapshot({ makeStep: 'finish', finishRoute: 'wax', waxSubMode: 'dip', glazeId: 'mint_glaze' });
+    ui.render(wax);
+    choose('植绒');
+    expect(app.setFinishRoute).toHaveBeenCalledOnce();
+    const locked = { ...wax, finishLocked: true, coatPercent: 21 };
+    ui.render(locked);
+    choose('植绒');
+    choose('不加工');
+    choose('樱花粉脆');
+    expect(app.setGlaze).not.toHaveBeenCalled();
+    expect(app.setFinishRoute).toHaveBeenCalledOnce();
+    const dry = { ...locked, waxSubMode: 'dry' as const, coatPercent: 100, dryPercent: 100 };
+    ui.render({ ...dry, canDipLayer2: true });
+    choose('樱花粉脆');
+    expect(app.setGlaze).toHaveBeenCalledExactlyOnceWith('pink_sugar');
+    ui.render({ ...dry, glaze2Id: 'pink_sugar', coat2Percent: 100 });
+    choose('撤回二层', true);
+    expect(app.undoChoice).not.toHaveBeenCalled();
+    choose('撤回二层');
+    expect(app.undoChoice).toHaveBeenCalledOnce();
+    ui.render({ ...wax, finishRoute: 'flock', flockPercent: 40, flockColorId: 'peach_fuzz', finishLocked: true });
+    choose('蘸蜡');
+    choose('薄荷绒');
+    expect(app.setFlockColor).not.toHaveBeenCalled();
+    expect(app.setFinishRoute).toHaveBeenCalledOnce();
+    expect(labels.has('撤回植绒')).toBe(true);
+    ui.dispose();
+  });
+
+  it('锁住不同口味，允许注入同味和继续添加小料', () => {
+    const { app, ui, choose } = mount();
+    const s = snapshot({ makeStep: 'fill', fillCategory: 'lava', lavaFlavor: 'matcha', lavaPercent: 45 });
+    ui.render(s);
+    choose('拉丝芝士');
+    choose('宇治抹茶');
+    expect(app.injectLava).toHaveBeenCalledExactlyOnceWith('matcha');
+    choose('撤回流心');
+    expect(app.undoChoice).toHaveBeenCalledOnce();
+    ui.render({ ...s, fillCategory: 'pets' });
+    choose('企鹅');
+    expect(app.addFilling).toHaveBeenCalledWith('penguin');
     ui.dispose();
   });
 

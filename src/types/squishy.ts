@@ -117,6 +117,8 @@ export interface SkinPreset {
   touchHint: string;
   /** Loaded response is independent of the free spring and memory on release. */
   response: {
+    /** Fraction of a shaped contour that remains when the springs settle. */
+    shapeMemory: number;
     compliance: number;
     spread: number;
     squash: number;

@@ -1,4 +1,4 @@
-import { makeGuide, playHint } from './WorkshopGuide';
+import { glazeLocked, makeGuide, playHint, undoLabel } from './WorkshopGuide';
 import { ButtonPress, contains, type HitRegion, type Rect } from './ButtonPress';
 import * as THREE from 'three';
 import {
@@ -33,6 +33,9 @@ interface Tool {
   color?: string;
   nozzle?: PipingNozzleId;
   active?: boolean;
+  locked?: boolean;
+  additive?: boolean;
+  preview?: boolean;
   badge?: string | number;
   run: () => void;
 }
@@ -324,7 +327,7 @@ export class WeChatCanvasUI {
       sh: snap.shapeId,
       sk: snap.skinId,
       pgId: snap.pigmentId,
-      fr: snap.finishRoute,
+      fr: snap.finishRoute, fixed: snap.finishLocked, counts: snap.decorCounts,
       wm: snap.waxSubMode,
       gl: snap.glazeId,
       gl2: snap.glaze2Id,
@@ -745,7 +748,8 @@ export class WeChatCanvasUI {
     switch (s.makeStep) {
       case 'mold':
         for (const shape of SHAPE_PRESETS) {
-          items.push({ name: shape.label, art: 'shape_' + shape.id, active: s.shapeId === shape.id, run: () => {
+          items.push({ name: shape.label, art: 'shape_' + shape.id, active: s.shapeId === shape.id,
+            locked: s.pourPercent > 0 && s.shapeId !== shape.id, run: () => {
             if (s.shapeId === shape.id) return;
             const change = () => this.app.setShape(shape.id);
             if (s.decorated || s.coatPercent || s.flockPercent) {
@@ -759,7 +763,7 @@ export class WeChatCanvasUI {
           slow_butter: 'shape_butter', fluffy_mochi: 'shape_mochi_pillow', cream_mud: 'topping_cream' };
         for (const skin of SKIN_PRESETS) {
           items.push({ name: skin.id === 'slow_butter' ? '慢回泥' : skin.label,
-            art: sample[skin.id], active: s.skinId === skin.id,
+            art: sample[skin.id], active: s.skinId === skin.id, locked: s.mixPercent >= 100 && s.skinId !== skin.id,
             run: () => this.app.setSkin(skin.id) });
         }
         rows.push(this.optionTools(s, 'pigment'));
@@ -772,7 +776,7 @@ export class WeChatCanvasUI {
           const name = { pets: '萌宠', food: '点心', lava: '流心' }[category];
           const art = { pets: 'fill_penguin', food: 'fill_dango', lava: 'fill_cheese_mochi' }[category];
           const badge = category === 'lava' ? (s.lavaPercent ? s.lavaPercent + '%' : '') : count(category);
-          items.push({ name, art, badge, active: category === s.fillCategory,
+          items.push({ name, art, badge, additive: true, active: category === s.fillCategory,
             run: () => this.app.setFillingCategory(category) });
         }
         rows.push(this.optionTools(s, s.fillCategory));
@@ -783,9 +787,11 @@ export class WeChatCanvasUI {
         const dry = wax && s.waxSubMode === 'dry';
         items.push(
           { name: dry ? (guide.next ? '脆皮' : '吹干') : '蘸蜡', art: dry && !guide.next ? 'tool_hairdryer' : 5,
-            active: wax, run: () => this.app.setFinishRoute('wax') },
-          { name: '植绒', art: 'tool_powder_sieve', active: s.finishRoute === 'flock', run: () => this.app.setFinishRoute('flock') },
-          { name: '不加工', art: 'shape_' + s.shapeId, active: s.finishRoute === 'bare', run: () => this.app.setFinishRoute('bare') },
+            active: wax, preview: !s.finishLocked, locked: s.finishLocked && !wax, run: () => this.app.setFinishRoute('wax') },
+          { name: '植绒', art: 'tool_powder_sieve', active: s.finishRoute === 'flock',
+            locked: s.finishLocked && s.finishRoute !== 'flock', run: () => this.app.setFinishRoute('flock') },
+          { name: '不加工', art: 'shape_' + s.shapeId, active: s.finishRoute === 'bare',
+            locked: s.finishLocked && s.finishRoute !== 'bare', run: () => this.app.setFinishRoute('bare') },
         );
         if (wax && (!dry || s.canDipLayer2)) rows.push(this.optionTools(s, 'glaze'));
         if (s.finishRoute === 'flock') rows.push(this.optionTools(s, 'flock'));
@@ -794,7 +800,7 @@ export class WeChatCanvasUI {
       case 'decorate': {
         const names = { piping_bag: '奶油', sauce_bottle: '淋酱', tweezers: '饰品', sprinkle_shaker: '撒糖' };
         for (const tool of DECOR_TOOLS) {
-          items.push({ name: names[tool.id], art: 'tool_' + tool.id, active: s.activeDecorTool === tool.id,
+          items.push({ name: names[tool.id], art: 'tool_' + tool.id, additive: true, badge: s.decorCounts?.[tool.id], active: s.activeDecorTool === tool.id,
             run: () => this.app.setDecorTool(tool.id) });
         }
         if (s.activeDecorTool === 'piping_bag') {
@@ -840,11 +846,22 @@ export class WeChatCanvasUI {
     }
 
     const footerY = bottom - (compact ? 51 : 58);
+    const undo = undoLabel(s);
+    const span = Math.min(332, W - 20);
+    const left = (W - span) / 2;
+    const split = undo && (guide.next || guide.percent !== undefined);
+    if (undo) {
+      this.actionButton(split ? left : W / 2 - 56, footerY, 112, undo, () => this.app.undoChoice());
+    }
+    const actionW = split ? span - 124 : 194;
+    const actionX = split ? left + 124 : (W - actionW) / 2;
     if (guide.next) {
-      this.actionButton(W / 2 - 97, footerY, 194, guide.next, () => this.app.stepMakeBy(1), true);
+      this.actionButton(actionX, footerY, actionW, guide.next, () => this.app.stepMakeBy(1), true);
     } else if (guide.percent !== undefined) {
-      this.drawGradientMeter(W / 2 - 116, footerY + 18, 177, 10, guide.percent);
-      this.lettering(`${guide.percent}%`, W / 2 + 90, footerY + 23, 16);
+      const meterX = split ? actionX : W / 2 - 116;
+      const meterW = split ? actionW - 58 : 177;
+      this.drawGradientMeter(meterX, footerY + 18, meterW, 10, guide.percent);
+      this.lettering(`${guide.percent}%`, meterX + meterW + 29, footerY + 23, 16);
       this.panels.push({ x: 0, y: footerY, w: W, h: 46 });
     }
     if (!rows.length) return;
@@ -860,12 +877,42 @@ export class WeChatCanvasUI {
     items.forEach((item, i) => this.drawTool(item, { x: x + i * slot, y, w: slot, h }, top));
   }
 
+  // The dark padlock remains legible over both the maple and the light tray.
+  private choiceMark(cx: number, cy: number, locked: boolean): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(cx, cy);
+    this.pill(-9, -9, 18, 18, locked ? '#645755' : '#237c68', 9);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#fff4e0';
+    ctx.stroke();
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (locked) {
+      ctx.arc(0, -2, 3, Math.PI, 2 * Math.PI);
+      ctx.lineTo(3, 0);
+      ctx.stroke();
+      this.pill(-4.5, -1, 9, 6, '#fff9ed', 1.5);
+    } else {
+      ctx.lineWidth = 2.2;
+      ctx.moveTo(-4, 0);
+      ctx.lineTo(4, 0);
+      ctx.moveTo(0, -4);
+      ctx.lineTo(0, 4);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   private drawTool(item: Tool, r: Rect, top: boolean): void {
     const { x, w, y, h } = r;
     const cx = x + w / 2;
-    const down = this.pressed(r);
+    const down = !item.locked && this.pressed(r);
     const size = Math.min(w, h - 14) * (down ? .92 : 1);
     const iy = y + (h - 16) / 2 + (down ? 2 : 0);
+    const context = this.ctx;
+    context.save();
+    if (item.locked) context.globalAlpha = .53;
     this.art(item.active ? 15 : 16, cx, iy, size * (item.active ? 1.12 : 1.03));
     if (item.art !== undefined) this.art(item.art, cx, iy - (down ? 0 : 1), size * .78);
     if (item.nozzle) {
@@ -888,12 +935,23 @@ export class WeChatCanvasUI {
       ctx.fillStyle = grad;
       ctx.fill();
     }
-    if (item.active && !item.badge) this.art(10, cx + size * .32, iy + size * .30, 17);
+    context.restore();
+    const markX = cx + size * .32, markY = iy + size * .30;
+    if (item.locked) {
+      this.pill(cx - size * .43, iy - size * .43, size * .86, size * .86, 'rgba(96,91,90,.38)', size);
+      this.choiceMark(markX, markY, true);
+    } else if (item.additive && !item.badge) this.choiceMark(markX, markY, false);
+    else if (item.active && !item.badge && !item.preview) this.art(10, markX, markY, 17);
     if (item.badge) {
       const badge = String(item.badge);
       const width = 12 + badge.length * 7;
       this.pill(cx + 16 - width / 2, iy - 25, width, 18, '#b92548');
       this.label(badge, cx + 16, iy - 16, 12, '#fff7e9');
+    }
+    if (item.locked) {
+      this.panels.push(r);
+      this.label(item.name, cx, y + h - 8, h > 66 && top ? 14 : 12, '#594746', 'center', w - 3);
+      return;
     }
     if (top) this.lettering(item.name, cx, y + h - 8, h > 66 ? 14 : 12, w - 3);
     else this.label(item.name, cx, y + h - 8, 12, item.active ? '#a11336' : '#593124', 'center', w - 3);
@@ -903,24 +961,28 @@ export class WeChatCanvasUI {
   private optionTools(s: WorkshopSnapshot, sheet: Options): Tool[] {
     if (sheet === 'pets' || sheet === 'food') {
       return FILLING_PRESETS.filter(f => f.category === sheet).map(f => ({
-        name: f.label, art: 'fill_' + f.id, badge: s.fillingCounts[f.id], run: () => {
+        name: f.label, art: 'fill_' + f.id, additive: true, badge: s.fillingCounts[f.id], run: () => {
           this.app.addFilling(f.id);
         },
       }));
     }
     if (sheet === 'lava') return LAVA_PRESETS.map(l => ({
-      name: l.label, color: l.swatch, active: l.id === s.lavaFlavor, run: () => {
+      name: l.label, color: l.swatch, active: l.id === s.lavaFlavor,
+      locked: s.lavaPercent > 0 && l.id !== s.lavaFlavor,
+      additive: s.lavaPercent > 0 && s.lavaPercent < 100 && l.id === s.lavaFlavor, run: () => {
         this.app.injectLava(l.id);
       },
     }));
     if (sheet === 'topping') return TOPPING_PRESETS.map(t => ({ name: t.label, art: t.iconKey,
       active: s.activeToppingId === t.id, run: () => this.app.setActiveTopping(t.id) }));
     if (sheet === 'glaze') return GLAZE_PRESETS.filter(g => !s.glaze2Id || g.id !== s.glazeId).map(g => ({ name: g.label, color: g.swatch,
-      active: (s.glaze2Id ?? s.glazeId) === g.id, run: () => this.app.setGlaze(g.id) }));
+      active: (s.glaze2Id ?? s.glazeId) === g.id,
+      locked: glazeLocked(s, g.id),
+      additive: s.canDipLayer2 && g.id !== s.glazeId, run: () => this.app.setGlaze(g.id) }));
     if (sheet === 'flock') return FLOCK_PRESETS.map(f => ({ name: f.label, color: f.swatch,
-      active: s.flockColorId === f.id, run: () => this.app.setFlockColor(f.id) }));
+      active: s.flockColorId === f.id, locked: s.flockPercent > 0 && s.flockColorId !== f.id, run: () => this.app.setFlockColor(f.id) }));
     if (sheet === 'pigment') return PIGMENT_PRESETS.map(p => ({ name: p.label, color: p.swatch,
-      active: s.pigmentId === p.id, run: () => this.app.setPigment(p.id) }));
+      active: s.pigmentId === p.id, locked: s.mixPercent >= 100 && s.pigmentId !== p.id, run: () => this.app.setPigment(p.id) }));
     return [];
   }
 

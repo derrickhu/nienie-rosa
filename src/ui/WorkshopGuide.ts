@@ -17,6 +17,28 @@ const DECOR_GUIDES: Record<WorkshopSnapshot['activeDecorTool'], Guide> = {
   sprinkle_shaker: { art: 'tool_sprinkle_shaker', hint: '轻点表面撒糖', motion: 'tap' },
 };
 
+// One reversible commitment per step. Changing an additive tool only
+// switches the cursor, so decoration and loose fillings never need unlocking.
+export function undoLabel(s: WorkshopSnapshot): string {
+  switch (s.makeStep) {
+    case 'mold': return s.pourPercent > 0 ? '撤回灌模' : '';
+    case 'mix': return s.mixPercent >= 100 ? '重新调胶' : '';
+    case 'fill': return s.fillCategory === 'lava' && s.lavaPercent > 0 ? '撤回流心' : '';
+    case 'finish':
+      if (s.glaze2Id) return '撤回二层';
+      if (s.coatPercent > 0) return '撤回蘸蜡';
+      if (s.flockPercent > 0) return '撤回植绒';
+      return s.finishLocked ? '撤回选择' : '';
+    default: return '';
+  }
+}
+
+export function glazeLocked(s: WorkshopSnapshot, id: string): boolean {
+  if (s.canDipLayer2) return false;
+  if (s.glaze2Id) return id === s.glazeId || (s.coat2Percent > 0 && id !== s.glaze2Id);
+  return s.coatPercent > 0 && id !== s.glazeId;
+}
+
 export function playHint(s: WorkshopSnapshot): string {
   if (s.lavaFlavor && s.lavaFlavor !== 'none' && s.lavaPercent === 0) return '流心挤完啦，点复原再捏';
   if (s.coatPercent > 10 && s.crackPercent < 100) {
@@ -39,8 +61,8 @@ export function makeGuide(s: WorkshopSnapshot): Guide {
     case 'fill': {
       const filled = s.lavaPercent > 0 || Object.values(s.fillingCounts).some(n => n > 0);
       const hint = s.fillCategory === 'lava'
-        ? s.lavaPercent >= 100 ? '流心已注满' : s.lavaPercent > 0 ? '再点同口味加量' : '点下方口味注入流心'
-        : '点下方加料，可多选';
+        ? s.lavaPercent >= 100 ? '流心已注满' : s.lavaPercent > 0 ? '点同口味加量' : '选一种流心，可加量'
+        : '点下方加料，可叠加';
       return { art: 3, hint, motion: filled ? undefined : 'pick', next: filled ? '去脱模' : '不加料，去脱模' };
     }
     case 'demold':
@@ -55,15 +77,17 @@ export function makeGuide(s: WorkshopSnapshot): Guide {
       }
       if (s.waxSubMode === 'dry') {
         return s.dryPercent >= 100
-          ? { art: 10, hint: s.glaze2Id ? '双色脆皮做好啦' : '已吹干，可选新色叠一层', next }
+          ? { art: 10, hint: s.glaze2Id ? '双色脆皮做好啦' : '点加号叠色，或去装饰', next }
           : { art: 'tool_hairdryer', hint: '长按捏捏吹干', percent: s.dryPercent, motion: 'press' };
       }
       const coat = s.glaze2Id ? s.coat2Percent : s.coatPercent;
       return coat >= 100 ? { art: 'tool_hairdryer', hint: '松手换吹风机', percent: coat }
-        : { art: 5, hint: s.glaze2Id ? '长按捏捏叠色' : '长按捏捏蘸蜡', percent: coat, motion: 'press' };
+        : { art: 5, hint: s.glaze2Id ? '长按捏捏叠色' : s.finishLocked ? '长按捏捏蘸蜡' : '工艺三选一 · 长按蘸蜡', percent: coat, motion: 'press' };
     }
-    case 'decorate':
-      return { ...DECOR_GUIDES[s.activeDecorTool], next: s.decorated ? '完成，去试捏' : '不装饰，去试捏' };
+    case 'decorate': {
+      const tool = DECOR_GUIDES[s.activeDecorTool];
+      return { ...tool, hint: tool.hint + ' · 可叠加', next: s.decorated ? '完成，去试捏' : '不装饰，去试捏' };
+    }
     case 'squeeze':
       return { art: 10, hint: playHint(s), motion: 'press' };
   }

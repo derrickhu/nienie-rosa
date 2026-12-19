@@ -58,6 +58,10 @@ export class SoftBodySquishy {
   private disp!: Float32Array;
   private vel!: Float32Array;
   private plastic!: Float32Array;
+  // A second, persistent rest shape. X/Z are offsets, Y a local thickness
+  // change. Rest vertices and UVs stay fixed for picking and decorations.
+  private imprint!: Float32Array;
+  private hasImprint = false;
   private tempDisp!: Float32Array;
   private faceNormAcc!: Float32Array;
   private response!: SkinPreset['response'];
@@ -109,6 +113,10 @@ export class SoftBodySquishy {
   }
 
   public applySkinPhysics(skin: SkinPreset): void {
+    if (this.response !== skin.response && this.imprint) {
+      this.imprint.fill(0);
+      this.hasImprint = false;
+    }
     this.response = skin.response;
     this.stiffness = skin.stiffness;
     this.damping = skin.damping;
@@ -135,6 +143,7 @@ export class SoftBodySquishy {
     this.disp = new Float32Array(n * 3);
     this.vel = new Float32Array(n * 3);
     this.plastic = new Float32Array(n * 3);
+    this.imprint = new Float32Array(n * 3);
     this.tempDisp = new Float32Array(n * 3);
     this.faceNormAcc = new Float32Array(n * 3);
     this.drainTarget = new Float32Array(n);
@@ -152,6 +161,8 @@ export class SoftBodySquishy {
   }
 
   public resetDeformation(): void {
+    this.imprint.fill(0);
+    this.hasImprint = false;
     this.drain.fill(0);
     this.drainTarget.fill(0);
     this.settling = 0;
@@ -202,6 +213,70 @@ export class SoftBodySquishy {
     const depth = a.sub(poke.localPoint).dot(poke.inwardDir);
     const height = this.meshData.halfExtents[1] * 2;
     return THREE.MathUtils.clamp(Math.max(depth / height, -this.squashY), 0, 1);
+  }
+
+  /** Redistribute the footprint around the contact patch. A bounded target
+   * lets a second gesture reshape the first without accumulating runaway scale.
+   * This runs only during deliberate shaping, never while resting or tapping. */
+  private shapeContour(poke: ActivePoke, dt: number): void {
+    const pair = poke.mode === 'pair' ? poke.pair : undefined;
+    const pull = poke.mode === 'stretch' ? poke.pullVector : undefined;
+    const slide = poke.mode === 'drag' || poke.mode === 'rub' ? poke.slide : undefined;
+    const force = pair ? Math.abs(pair.amount) * 2 : pull ? pull.length() * 1.8
+      : slide ? slide.length() * 6 : poke.mode === 'hold' ? (poke.depth - .32) * 4 : 0;
+    if (force <= .05) return;
+
+    const { restPositions: rest, halfExtents: [hx, hy, hz] } = this.meshData;
+    const p = poke.localPoint;
+    const cx = (pair ? (p.x + pair.other.x) * .5 : p.x) / hx;
+    const cz = (pair ? (p.z + pair.other.z) * .5 : p.z) / hz;
+    let ax = pair ? pair.other.x - p.x : 0;
+    let az = pair ? pair.other.z - p.z : 0;
+    const span = Math.hypot(ax, az);
+    if (span > .01) { ax /= span; az /= span; }
+    const weight = this.response.shapeMemory;
+    const mix = 1 - Math.exp(-dt * Math.min(1, force) * (slide ? 8 : 3.4));
+    const offsets = this.imprint;
+    this.hasImprint = true;
+    for (let i = 0; i < rest.length; i += 3) {
+      const x = rest[i] / hx, z = rest[i + 2] / hz;
+      const height = rest[i + 1] / (hy * 2);
+      const dx = x - cx, dz = z - cz;
+      const d2 = dx * dx + dz * dz;
+      const near = Math.exp(-1.22 * d2);
+      const wide = Math.exp(-.58 * d2);
+      // Round the original mold corners and let the sides belly out.
+      const rounding = .47;
+      let ox = x * (Math.sqrt(Math.max(.5, 1 - rounding * z * z)) - 1);
+      let oz = z * (Math.sqrt(Math.max(.5, 1 - rounding * x * x)) - 1);
+      let thickness: number;
+      if (pair) {
+        // Compress along the finger axis, bulge perpendicular to the pinch.
+        const along = (dx * hx * ax + dz * hz * az) * pair.amount * wide;
+        const across = (dz * hz * ax - dx * hx * az) * pair.amount * wide;
+        ox += (along * ax + across * az * .55) / hx;
+        oz += (along * az - across * ax * .55) / hz;
+        thickness = -pair.amount * .42 * wide;
+      } else if (pull || slide) {
+        const v = pull ?? slide!;
+        const carry = (.68 + height * .32) * near * (pull ? .64 : 1.35);
+        ox += THREE.MathUtils.clamp(v.x * carry / hx, -.45, .45);
+        oz += THREE.MathUtils.clamp(v.z * carry / hz, -.48, .48);
+        thickness = pull ? THREE.MathUtils.clamp(pull.y / hy, -.32, .4) * near : -.25 * near;
+      } else {
+        // Low, broad thumb valley, flared rim and a flatter base. Side presses
+        // push the near edge in while material escapes around it.
+        const spread = (.46 + .13 * (1 - height)) * wide;
+        const thumb = near * near;
+        ox += dx * spread * .54 + poke.inwardDir.x * near * .28 - cx * thumb * .32;
+        oz += dz * spread + poke.inwardDir.z * near * .38 - cz * thumb * .52;
+        thickness = -.19 - .56 * near;
+      }
+      const a = mix * (.58 + .42 * wide);
+      offsets[i] += (ox * hx * weight - offsets[i]) * a;
+      offsets[i + 1] += (thickness * weight - offsets[i + 1]) * a;
+      offsets[i + 2] += (oz * hz * weight - offsets[i + 2]) * a;
+    }
   }
 
   /** Instant bouncy impulse (used by Tap gesture or charm drop) */
@@ -268,6 +343,7 @@ export class SoftBodySquishy {
     activePoke: ActivePoke | null,
     surfaceState: SurfaceStateMap,
     meshMatrixWorld: THREE.Matrix4,
+    allowShaping = true,
   ): DeformationFeedback {
     const clampedDt = Math.min(dt, 0.033);
     const subSteps = 2;
@@ -611,6 +687,9 @@ export class SoftBodySquishy {
     }
 
     // 4. Write deformed positions, compute strain attribute, and recompute smooth normals for Core + Shell
+    if (allowShaping && activePoke && response.shapeMemory && (open || shellBreakthrough)) {
+      this.shapeContour(activePoke, clampedDt);
+    }
     slide?.multiplyScalar(Math.exp(-clampedDt * 9));
     if (this.settling > 0) {
       this.settling -= clampedDt;
@@ -654,35 +733,42 @@ export class SoftBodySquishy {
     return bestIdx;
   }
 
+  /** Interior pieces follow the local column, even if the nearer surface
+   * is the bottom. Binding once avoids per-frame ray tests on mobile. */
+  public bindInterior(point: THREE.Vector3): { topVert: number; bottomVert: number } {
+    this.tmpVec.set(point.x, this.meshData.halfExtents[1] * 2, point.z);
+    const topVert = this.findClosestVertex(this.tmpVec);
+    this.tmpVec.y = 0;
+    return { topVert, bottomVert: this.findClosestVertex(this.tmpVec) };
+  }
+
+  public sampleInterior(top: number, bottom: number, point: THREE.Vector3, out: THREE.Vector3): number {
+    const rest = this.meshData.restPositions;
+    const live = this.coreGeometry.attributes.position.array;
+    const t = top * 3, b = bottom * 3;
+    const height = Math.max(.01, rest[t + 1] - rest[b + 1]);
+    const fraction = THREE.MathUtils.clamp((point.y - rest[b + 1]) / height, .32, .68);
+    const gap = Math.max(0, live[t + 1] - live[b + 1]);
+    out.set(
+      point.x + (live[b] - rest[b]) * (1 - fraction) + (live[t] - rest[t]) * fraction,
+      live[b + 1] + gap * fraction,
+      point.z + (live[b + 2] - rest[b + 2]) * (1 - fraction) + (live[t + 2] - rest[t + 2]) * fraction,
+    );
+    return Math.min(1, gap / height);
+  }
+
   /** Ultra-fast O(1) deformation lookup by pre-bound vertex index (2,000x faster on mobile WeChat!) */
   public sampleDeformationByVertex(vertexIdx: number, restPos: THREE.Vector3, outPos: THREE.Vector3): THREE.Vector3 {
     const idx = Math.min(this.meshData.vertexCount - 1, Math.max(0, vertexIdx));
-    // Sample the final mesh so pressure, collapse, toppings and the liquid outlet
-    // follow exactly the same surface. Interior charms inherit only part of it.
-    const { restPositions: rest, halfExtents: [hx, hy, hz] } = this.meshData;
+    // Pressure, the liquid outlet and attached decorations use the exact
+    // surface displacement. The contact may be between vertices.
+    const rest = this.meshData.restPositions;
     const pos = this.coreGeometry.attributes.position.array;
     const j = idx * 3;
-    const radialFrac = Math.min(
-      1,
-      Math.hypot(restPos.x / hx, (restPos.y - hy) / hy, restPos.z / hz),
-    );
-    const atten = 0.62 + 0.38 * radialFrac;
-
-    let deformedY = Math.max(.012, restPos.y + (pos[j + 1] - rest[j + 1]) * atten);
-    // For internal charms (`radialFrac < 0.92`), clamp cleanly below the deformed outer surface vertex
-    // so penguins & snowmen NEVER poke out through the top of a deeply squished jelly crater!
-    if (radialFrac < 0.92) {
-      const corePosArr = this.coreGeometry.attributes.position.array as Float32Array;
-      const surfY = corePosArr[idx * 3 + 1];
-      if (surfY > 0.14 && deformedY > surfY - 0.10) {
-        deformedY = Math.max(0.05, surfY - 0.10);
-      }
-    }
-
     outPos.set(
-      restPos.x + (pos[j] - rest[j]) * atten,
-      deformedY,
-      restPos.z + (pos[j + 2] - rest[j + 2]) * atten,
+      restPos.x + pos[j] - rest[j],
+      Math.max(.012, restPos.y + pos[j + 1] - rest[j + 1]),
+      restPos.z + pos[j + 2] - rest[j + 2],
     );
     return outPos;
   }
@@ -732,6 +818,10 @@ export class SoftBodySquishy {
     // 1. Update Core deformed positions (Whole-body Q-弹 pudding squash/sway + local finger crater!)
     const fullH = Math.max(0.1, this.meshData.halfExtents[1] * 2);
     const scaleY = Math.max(0.58, 1 + this.squashY);
+    // The elastic response already spreads the body while pressed. Crossfade
+    // to the lasting contour on release rather than doubling the displacement.
+    const retain = this.hasImprint ? Math.max(.25, 1 - Math.abs(this.squashY) * 1.8) : 0;
+    const imprint = this.imprint;
     this.peakHeight = 0;
     const scaleXZ = Math.min(1.19, 1 / Math.pow(scaleY, .36));
 
@@ -750,10 +840,10 @@ export class SoftBodySquishy {
       const dy = this.disp[i3 + 1];
       const dz = this.disp[i3 + 2];
       const loss = this.drain[i];
-      corePos[i3] = (gx + dx) * (1 - .21 * loss);
-      corePos[i3 + 1] = Math.max(.012, (gy + dy) * (1 - loss));
+      corePos[i3] = (gx + dx + imprint[i3] * retain) * (1 - .21 * loss);
+      corePos[i3 + 1] = Math.max(.012, (gy + dy) * (1 + imprint[i3 + 1] * retain) * (1 - loss));
       this.peakHeight = Math.max(this.peakHeight, corePos[i3 + 1]);
-      corePos[i3 + 2] = (gz + dz) * (1 - .39 * loss);
+      corePos[i3 + 2] = (gz + dz + imprint[i3 + 2] * retain) * (1 - .39 * loss);
 
       const s = Math.min(1, (Math.hypot(dx, dy, dz) + Math.abs(this.squashY) * 0.55) * 3.2);
       strainArr[i] = s;

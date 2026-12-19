@@ -1,3 +1,4 @@
+import { glazeLocked, makeGuide, undoLabel } from './WorkshopGuide';
 import {
   CREAM_COLORS,
   DECOR_TOOLS,
@@ -70,7 +71,7 @@ export class WorkshopUI {
       sh: snap.shapeId,
       sk: snap.skinId,
       pgId: snap.pigmentId,
-      fr: snap.finishRoute,
+      fr: snap.finishRoute, fixed: snap.finishLocked,
       wm: snap.waxSubMode,
       gl: snap.glazeId,
       gl2: snap.glaze2Id,
@@ -224,11 +225,13 @@ export class WorkshopUI {
         sub.textContent = activeSkin.feelTag;
         sub.style.color = '#c24788';
       } else if (snap.makeStep === 'fill' && snap.fillCategory === 'lava') {
-        sub.textContent = '连点下方口味用针筒注满流心，捏破表皮就会真实爆浆流淌！';
+        sub.textContent = '流心只选一种，点同口味加量，撤回后可换口味';
         sub.style.color = '#c4581f';
       } else if (snap.makeStep === 'finish' && snap.finishRoute === 'wax' && snap.canDipLayer2 && !snap.glaze2Id) {
         sub.textContent = '一层已吹脆！点击其它色球可再蘸第二层撞色脆皮 ✨';
         sub.style.color = '#c24788';
+      } else if (snap.makeStep === 'finish') {
+        sub.textContent = makeGuide(snap).hint;
       } else if (snap.makeStep === 'decorate' && snap.activeDecorTool === 'piping_bag' && activeNozzle) {
         sub.textContent = activeNozzle.hint;
         sub.style.color = '#c24788';
@@ -374,6 +377,15 @@ export class WorkshopUI {
       return;
     }
 
+    const undo = undoLabel(snap);
+    if (undo) {
+      const button = document.createElement('button');
+      button.className = 'pill-cta';
+      button.textContent = undo;
+      button.onclick = () => this.app.undoChoice();
+      dock.appendChild(button);
+    }
+
     if (snap.makeStep === 'mix') {
       const pgBar = document.createElement('div');
       pgBar.className = 'swatch-tray';
@@ -388,6 +400,7 @@ export class WorkshopUI {
         btn.style.minWidth = '26px';
         btn.innerHTML = `<div class="swatch-circle" style="width:22px;height:22px;background:${pg.swatch}"></div>`;
         btn.title = pg.label;
+        btn.disabled = snap.mixPercent >= 100 && pg.id !== snap.pigmentId;
         btn.onclick = () => {
           this.app.setPigment(pg.id);
           this.showToast(`已滴入「${pg.label}」，在模具上画圈搅拌拉花！`);
@@ -409,7 +422,7 @@ export class WorkshopUI {
           b.style.background = '#e37722';
           b.style.color = '#fff';
         }
-        b.textContent = c.label;
+        b.textContent = `＋${c.label}`;
         b.onclick = () => this.app.setFillingCategory(c.id);
         subRow.appendChild(b);
       }
@@ -424,25 +437,10 @@ export class WorkshopUI {
       ]) {
         const b = document.createElement('button');
         b.className = `tab-btn${snap.finishRoute === rt.id ? ' active' : ''}`;
+        b.disabled = snap.finishLocked && snap.finishRoute !== rt.id;
         b.textContent = rt.label;
         b.onclick = () => this.app.setFinishRoute(rt.id);
         subRow.appendChild(b);
-      }
-      if (snap.finishRoute === 'wax') {
-        for (const wm of [
-          { id: 'dip' as const, label: '蘸蜡' },
-          { id: 'dry' as const, label: '吹干' },
-        ]) {
-          const b = document.createElement('button');
-          b.className = `tab-btn${snap.waxSubMode === wm.id ? ' active' : ''}`;
-          if (snap.waxSubMode === wm.id) {
-            b.style.background = '#df68a7';
-            b.style.color = '#fff';
-          }
-          b.textContent = wm.label;
-          b.onclick = () => this.app.setWaxSubMode(wm.id);
-          subRow.appendChild(b);
-        }
       }
       dock.appendChild(subRow);
     } else if (snap.makeStep === 'decorate' && snap.activeDecorTool === 'piping_bag') {
@@ -504,6 +502,7 @@ export class WorkshopUI {
         const item = document.createElement('button');
         item.className = `swatch-item${snap.shapeId === sh.id ? ' active' : ''}`;
         item.innerHTML = `<div class="swatch-circle"><img class="swatch-img" src="./icons/shape_${sh.id}.png" alt="${sh.label}" /></div><span class="swatch-label">${sh.label}</span>`;
+        item.disabled = snap.pourPercent > 0 && sh.id !== snap.shapeId;
         item.onclick = () => this.app.setShape(sh.id);
         tray.appendChild(item);
       }
@@ -512,6 +511,7 @@ export class WorkshopUI {
         const item = document.createElement('button');
         item.className = `swatch-item${snap.skinId === sk.id ? ' active' : ''}`;
         item.innerHTML = `<div class="swatch-circle" style="background:${sk.swatch}"></div><span class="swatch-label">${sk.label}</span>`;
+        item.disabled = snap.mixPercent >= 100 && sk.id !== snap.skinId;
         item.onclick = () => this.app.setSkin(sk.id);
         tray.appendChild(item);
       }
@@ -526,7 +526,9 @@ export class WorkshopUI {
             ${isCur ? `<span class="swatch-badge">${snap.lavaPercent}%</span>` : ''}
             <span class="swatch-label">${lv.label}</span>
           `;
+          item.disabled = snap.lavaPercent > 0 && !isCur;
           item.onclick = () => {
+            if (snap.lavaPercent >= 100) return;
             this.app.injectLava(lv.id);
             this.showToast(`已注入「${lv.label}」流心！`);
           };
@@ -556,12 +558,13 @@ export class WorkshopUI {
           : '向下滑动或长按屏幕，剥开软硅胶模具脱模';
       tray.appendChild(hint);
     } else if (snap.makeStep === 'finish') {
-      if (snap.finishRoute === 'wax' && snap.waxSubMode === 'dip') {
+      if (snap.finishRoute === 'wax' && (snap.waxSubMode === 'dip' || snap.canDipLayer2)) {
         for (const gl of GLAZE_PRESETS) {
           const isLayer2 = snap.glaze2Id === gl.id;
           const isLayer1 = snap.glazeId === gl.id;
           const active = snap.glaze2Id ? isLayer2 : isLayer1;
-          const badge = snap.glaze2Id ? (isLayer2 ? '2' : isLayer1 ? '1' : '') : '';
+          const badge = snap.canDipLayer2 ? (isLayer1 ? '1' : '＋')
+            : snap.glaze2Id ? (isLayer2 ? '2' : isLayer1 ? '1' : '') : '';
           const item = document.createElement('button');
           item.className = `swatch-item${active ? ' active' : ''}`;
           item.innerHTML = `
@@ -569,16 +572,14 @@ export class WorkshopUI {
             ${badge ? `<span class="swatch-badge">${badge}</span>` : ''}
             <span class="swatch-label">${gl.label}</span>
           `;
+          item.disabled = !active && glazeLocked(snap, gl.id);
           item.onclick = () => this.app.setGlaze(gl.id);
           tray.appendChild(item);
         }
       } else if (snap.finishRoute === 'wax' && snap.waxSubMode === 'dry') {
         const hint = document.createElement('div');
         hint.style.cssText = 'padding: 4px 12px; display: inline-flex; align-items: center; gap: 10px; font-size: 12.5px; font-weight: 600; color: #475066;';
-        const msg =
-          snap.dryPercent >= 85
-            ? '已吹脆！切回「蘸蜡」换色可叠双层，或点右箭头装饰'
-            : '按住屏幕开启吹风机，将亮面蜡衣吹干变酥脆';
+        const msg = makeGuide(snap).hint;
         hint.innerHTML = `<img src="./icons/tool_hairdryer.png" alt="吹风机" style="width:32px;height:32px;object-fit:contain;" /><span>${msg}</span>`;
         tray.appendChild(hint);
       } else if (snap.finishRoute === 'flock') {
@@ -586,6 +587,7 @@ export class WorkshopUI {
           const item = document.createElement('button');
           item.className = `swatch-item${snap.flockColorId === fl.id ? ' active' : ''}`;
           item.innerHTML = `<div class="swatch-circle" style="background:${fl.swatch}"></div><span class="swatch-label">${fl.label}</span>`;
+          item.disabled = snap.flockPercent > 0 && snap.flockColorId !== fl.id;
           item.onclick = () => this.app.setFlockColor(fl.id);
           tray.appendChild(item);
         }
@@ -599,7 +601,7 @@ export class WorkshopUI {
       for (const tool of DECOR_TOOLS) {
         const item = document.createElement('button');
         item.className = `swatch-item${snap.activeDecorTool === tool.id ? ' active' : ''}`;
-        item.innerHTML = `<div class="swatch-circle"><img class="swatch-img" src="./icons/tool_${tool.id}.png" alt="${tool.label}" /></div><span class="swatch-label">${tool.label}</span>`;
+        item.innerHTML = `<div class="swatch-circle"><img class="swatch-img" src="./icons/tool_${tool.id}.png" alt="${tool.label}" /></div><span class="swatch-label">＋${tool.label}</span>`;
         item.onclick = () => this.app.setDecorTool(tool.id);
         tray.appendChild(item);
       }
@@ -611,6 +613,7 @@ export class WorkshopUI {
     nextBtn.className = 'step-arrow primary';
     nextBtn.textContent = '›';
     nextBtn.title = '下一步';
+    nextBtn.disabled = !makeGuide(snap).next;
     nextBtn.onclick = () => this.app.stepMakeBy(1);
     wrap.appendChild(nextBtn);
 

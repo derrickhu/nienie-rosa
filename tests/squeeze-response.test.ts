@@ -32,6 +32,100 @@ function fixture(skin: SkinId) {
 }
 
 describe('按压、回弹和流心', () => {
+  it('同样的偏压，八秒后只有可塑胶保留边缘形变，复原也会清除轮廓记忆', () => {
+    const edges = SKIN_PRESETS.map(skin => {
+      const { body, press, step, rest, dispose } = fixture(skin.id);
+      const pos = body.coreGeometry.attributes.position;
+      const corner = body.findClosestVertex(new Vector3(-.45, .55, .56));
+      const base = new Vector3().fromBufferAttribute(pos, corner);
+      press.localPoint = new Vector3(-.38, .70, .35);
+      for (let i = 0; i < 60; i++) step();
+      rest(480);
+      const d = Math.hypot(pos.getX(corner) - base.x, pos.getZ(corner) - base.z);
+      body.resetDeformation();
+      expect(new Vector3().fromBufferAttribute(pos, corner).distanceTo(base)).toBeLessThan(.001);
+      dispose();
+      return [skin.id, d] as const;
+    });
+    const result = Object.fromEntries(edges);
+    expect(result.cream_mud).toBeGreaterThan(.075);
+    expect(result.cream_mud).toBeGreaterThan(result.slow_butter);
+    expect(result.slow_butter).toBeGreaterThan(.035);
+    for (const id of ['water_jelly', 'glitter_slime', 'fluffy_mochi']) {
+      expect(result[id]).toBeLessThan(.015);
+    }
+  });
+
+  it('双指捏合与分开留下不同形状，短戳、制作和未裂开的硬壳不定形', () => {
+    const { body, press, step, rest, surface, dispose } = fixture('cream_mud');
+    const x = () => {
+      rest(480);
+      return body.coreGeometry.attributes.position.getX(body.findClosestVertex(new Vector3(.96, .35, 0)));
+    };
+    const initial = x();
+    press.mode = 'tap';
+    for (let i = 0; i < 6; i++) step();
+    expect(x()).toBeCloseTo(initial, 2);
+    press.mode = 'hold';
+    for (let i = 0; i < 50; i++) body.step(dt, press, surface, world, false);
+    expect(x()).toBeCloseTo(initial, 2);
+    surface.fillCoatedAndDried(1, 1);
+    press.holdDuration = 0;
+    for (let i = 0; i < 7; i++) step();
+    expect(x()).toBeCloseTo(initial, 2);
+    surface.reset();
+    press.mode = 'pair';
+    press.localPoint = new Vector3(-.45, .7, 0);
+    press.pair = { other: new Vector3(.45, .7, 0), amount: -.5 };
+    for (let i = 0; i < 60; i++) step();
+    expect(x()).toBeLessThan(initial - .16);
+    press.pair.amount = .5;
+    for (let i = 0; i < 60; i++) step();
+    expect(x()).toBeGreaterThan(initial + .12);
+    dispose();
+  });
+
+  it('内馅跟随变薄的局部截面，复原后恢复大小', () => {
+    const { body, step, dispose } = fixture('cream_mud');
+    const point = new Vector3(.04, .28, 0);
+    const { topVert, bottomVert } = body.bindInterior(point);
+    const pos = body.coreGeometry.attributes.position;
+    const out = new Vector3();
+    for (let i = 0; i < 50; i++) step();
+    const scale = body.sampleInterior(topVert, bottomVert, point, out);
+    expect(scale).toBeLessThan(.7);
+    expect(out.y + .13 * scale).toBeLessThan(pos.getY(topVert));
+    expect(out.y - .13 * scale).toBeGreaterThan(pos.getY(bottomVert));
+    body.resetDeformation();
+    expect(body.sampleInterior(topVert, bottomVert, point, out)).toBeGreaterThan(.95);
+    dispose();
+  });
+
+  it('只揭第二层，原蜡的干燥、裂纹与底胶纹理保持不变', () => {
+    const s = new SurfaceStateMap();
+    s.fillSwirlPreset(.6);
+    s.fillCoatedAndDried(1, 1);
+    s.applyCrackStress(new Vector3(0, 1, 0), .90, .65, 1);
+    const primary = s.data.slice();
+    const pigment = s.layer2Data.slice();
+    const crack = s.averageCrack;
+    s.beginSecondCoat();
+    s.applyDipLayer2(1, .9, .5);
+    expect(s.averageCoat2).toBeGreaterThan(.5);
+    expect(s.averageDryness).toBeLessThan(1);
+    s.removeSecondCoat();
+    expect(s.data.every((v, i) => v === primary[i])).toBe(true);
+    expect(s.layer2Data.every((v, i) => v === pigment[i])).toBe(true);
+    expect(s.averageCrack).toBe(crack);
+    expect(s.averageDryness).toBe(1);
+    expect(s.averageCoat2).toBe(0);
+    expect(s.averageFlock).toBe(0);
+    s.clearWaxCoats();
+    expect(s.averageCoat).toBe(0);
+    expect(s.averageSwirl).toBeGreaterThan(0);
+    s.dispose();
+  });
+
   it('同一次按压能从整体轮廓区分软硬，也能从松手后的指印区分回弹', () => {
     function sample(id: SkinId) {
       const { body, step, rest, dispose } = fixture(id);

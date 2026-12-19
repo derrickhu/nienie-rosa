@@ -408,6 +408,7 @@ body,
 }
 
 .pill-cta {
+  pointer-events: auto;
   border: 1.5px solid rgba(36, 41, 56, 0.14);
   background: rgba(255, 255, 255, 0.92);
   color: var(--ink);
@@ -642,4 +643,12 @@ body,
   .gesture-btn {
     padding: 6px 8px;
   }
+}
+
+.swatch-item:disabled,
+.tab-btn:disabled,
+.step-arrow:disabled {
+  filter: grayscale(1);
+  opacity: .48;
+  cursor: not-allowed;
 }

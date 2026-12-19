@@ -31,6 +31,9 @@ export class SurfaceStateMap {
   private layer2Dirty = true;
 
   // Running summary metrics for UI progress, audio, and two-stage shell resistance
+  // The second dip wets and heals the first coat. Save only the affected
+  // texture on first use, never per frame. Swirl lives in a separate texture.
+  private undercoat?: { data: Uint8Array; dry: number; crack: number };
   public averageCoat = 0;
   public averageCoat2 = 0;
   public averageDryness = 0;
@@ -94,6 +97,7 @@ export class SurfaceStateMap {
   }
 
   public reset(): void {
+    this.undercoat = undefined;
     this.data.fill(0);
     const n2 = this.layer2Size * this.layer2Size;
     for (let i = 0; i < n2; i++) {
@@ -124,6 +128,7 @@ export class SurfaceStateMap {
 
   /** Clear only wax coats (e.g. when switching finish route to bare or flock cleanly) */
   public clearWaxCoats(): void {
+    this.undercoat = undefined;
     const n = this.size * this.size;
     for (let i = 0; i < n; i++) {
       const o = i * 4;
@@ -258,6 +263,31 @@ export class SurfaceStateMap {
   /**
    * Apply Secondary Contrasting Outer Wax Coat (Double-Layer Crispy Shell!) over cured Layer 1!
    */
+  public beginSecondCoat(): void {
+    this.undercoat = { data: this.data.slice(), dry: this.averageDryness, crack: this.averageCrack };
+  }
+
+  public removeSecondCoat(): void {
+    // Old shelf entries only record coverage, not the original dry map.
+    if (this.undercoat) {
+      this.data.set(this.undercoat.data);
+      this.averageDryness = this.undercoat.dry;
+      this.averageCrack = this.undercoat.crack;
+      this.undercoat = undefined;
+    } else {
+      for (let i = 0; i < this.data.length; i += 4) {
+        this.data[i + 1] = this.data[i] ? 255 : 0;
+        this.data[i + 2] = 0;
+      }
+      this.averageDryness = this.averageCoat > 0 ? 1 : 0;
+      this.averageCrack = 0;
+    }
+    for (let i = 0; i < this.layer2Data.length; i += 4) this.layer2Data[i] = 0;
+    this.averageCoat2 = 0;
+    this.layer2Dirty = this.dirty = true;
+    this.commitIfDirty();
+  }
+
   public applyDipLayer2(submergeLevel: number, addRate: number, time: number): number {
     const n2 = this.layer2Size * this.layer2Size;
     let coat2Sum = 0;
@@ -500,12 +530,12 @@ export class SurfaceStateMap {
       this.data[o] = cByte;
       this.data[o + 1] = dByte;
       this.data[o + 2] = 0;
-      this.data[o + 3] = 24;
+      this.data[o + 3] = 0;
     }
     this.averageCoat = coat;
     this.averageDryness = dry;
     this.averageCrack = 0;
-    this.averageFlock = 24 / 255;
+    this.averageFlock = 0;
     this.dirty = true;
     this.commitIfDirty();
   }

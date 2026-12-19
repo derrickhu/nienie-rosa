@@ -102,7 +102,8 @@ interface InternalCharmItem {
   glbKey?: ModelAssetKey;
   mesh: THREE.Group;
   restPos: THREE.Vector3;
-  boundVert: number;
+  topVert: number;
+  bottomVert: number;
   baseRot: THREE.Euler;
   spawnAnim: number;
 }
@@ -128,6 +129,8 @@ export interface WorkshopSnapshot {
   skinId: SkinId;
   pigmentId: PigmentId;
   finishRoute: FinishRoute;
+  finishLocked: boolean;
+  decorCounts: Record<DecorToolId, number>;
   waxSubMode: WaxSubMode;
   glazeId: GlazeId;
   glaze2Id: GlazeId | null;
@@ -234,6 +237,14 @@ export class SquishyWorkshopApp {
   private skinId: SkinId = 'water_jelly';
   private pigmentId: PigmentId = 'ice_blue';
   private finishRoute: FinishRoute = 'wax';
+  // The initial wax preview is a suggestion. Explicit selection or the first
+  // applied material commits the route, including when revisiting this step.
+  private finishChosen = false;
+
+  private get finishLocked(): boolean {
+    return this.finishChosen || this.surfaceState.averageCoat > 0 || this.surfaceState.averageFlock > 0;
+  }
+
   private waxSubMode: WaxSubMode = 'dip';
   private glazeId: GlazeId = 'pink_sugar';
   private glaze2Id: GlazeId | null = null;
@@ -576,8 +587,10 @@ export class SquishyWorkshopApp {
   }
 
   private canDipLayer2Now(): boolean {
-    return !this.glaze2Id && this.waxSubMode === 'dry' &&
-      this.surfaceState.averageCoat >= .995 && this.surfaceState.averageDryness >= .995;
+    // Entering dry mode already requires a full dip. Shelf recipes, including
+    // the trial sample, may store the finished first coat at 96–98% coverage.
+    return this.finishRoute === 'wax' && !this.glaze2Id && this.waxSubMode === 'dry' &&
+      this.surfaceState.averageCoat > 0 && this.surfaceState.averageDryness >= .995;
   }
 
   private upgradeSceneWithLoadedModels(): void {
@@ -706,7 +719,7 @@ export class SquishyWorkshopApp {
 
   public setShape(shapeId: ShapeId): void {
     this.audio.unlock();
-    if (shapeId === this.shapeId) return;
+    if (shapeId === this.shapeId || this.pourProgress > 0) return;
     this.shapeId = shapeId;
     const preset = this.getShapePreset();
     this.softBody.rebuildShape(preset);
@@ -717,8 +730,12 @@ export class SquishyWorkshopApp {
     this.packagingRig.fitShape(preset.halfExtents);
     if (this.makeStep === 'mold') {
       this.surfaceState.reset();
+      this.finishChosen = false;
+      this.finishRoute = 'wax';
       this.tabletopPhysics.clear();
       this.glaze2Id = null;
+      this.dipBowl.setColor(this.getGlazePreset().wetColor);
+      this.softBody.brittleness = this.getGlazePreset().brittleness;
       this.waxSubMode = 'dip';
       this.mixProgress = 0;
       this.pourProgress = 0;
@@ -734,6 +751,7 @@ export class SquishyWorkshopApp {
   }
 
   public setSkin(skinId: SkinId): void {
+    if (this.mixProgress >= .995 || skinId === this.skinId) return;
     this.audio.unlock();
     this.skinId = skinId;
     const preset = this.getSkinPreset();
@@ -761,6 +779,7 @@ export class SquishyWorkshopApp {
   }
 
   public setPigment(pigmentId: PigmentId): void {
+    if (this.mixProgress >= .995 || pigmentId === this.pigmentId) return;
     this.audio.unlock();
     this.pigmentId = pigmentId;
     const preset = this.getPigmentPreset();
@@ -779,6 +798,7 @@ export class SquishyWorkshopApp {
     const preset = LAVA_PRESETS.find((l) => l.id === flavor);
     if (!preset) return;
 
+    if (this.lavaLevel > 0 && (this.lavaFlavor !== flavor || this.lavaLevel >= 1)) return;
     if (this.lavaFlavor !== flavor) {
       this.lavaFlavor = flavor;
       this.lavaLevel = 0.45;
@@ -798,17 +818,60 @@ export class SquishyWorkshopApp {
     this.emitSnapshot(true);
   }
 
+  /** Roll back only the committed choice shown beside the current step. */
+  public undoChoice(): void {
+    if (this.tab !== 'make') return;
+    const surface = this.surfaceState;
+    switch (this.makeStep) {
+      case 'mold':
+        this.pourProgress = 0;
+        break;
+      case 'mix':
+        this.mixProgress = 0;
+        break;
+      case 'fill':
+        if (this.fillCategory !== 'lava' || !this.lavaLevel) return;
+        this.lavaFlavor = 'none';
+        this.lavaLevel = this.injectorPlunge = 0;
+        this.lavaSystem.configure(null, 0);
+        this.softBody.resetDeformation();
+        break;
+      case 'finish': {
+        if (!this.finishLocked) return;
+        if (this.glaze2Id) {
+          surface.removeSecondCoat();
+          this.glaze2Id = null;
+          this.waxSubMode = 'dry';
+        } else {
+          if (this.finishRoute === 'wax') surface.clearWaxCoats();
+          if (this.finishRoute === 'flock') surface.fillFlocked(0);
+          this.finishRoute = 'wax';
+          this.waxSubMode = 'dip';
+          this.finishChosen = false;
+        }
+        this.dipSubmerge = -.95;
+        this.isPattingFlock = false;
+        const glaze = this.getGlazePreset();
+        this.dipBowl.setColor(glaze.wetColor);
+        this.softBody.brittleness = glaze.brittleness;
+        this.updateCameraFramingForState();
+        break;
+      }
+      default: return;
+    }
+    this.audio.stopAllLoops();
+    this.emitSnapshot(true);
+  }
+
   public setFinishRoute(route: FinishRoute): void {
+    if (this.finishLocked) return;
     this.audio.unlock();
     this.audio.stopAllLoops();
-    if (this.finishRoute === route) return;
-    if (this.finishRoute === 'wax') this.surfaceState.clearWaxCoats();
-    if (this.surfaceState.averageFlock > 0) this.surfaceState.fillFlocked(0);
-    this.glaze2Id = null;
+    this.finishChosen = true;
     this.finishRoute = route;
     if (route === 'wax') {
       this.waxSubMode = 'dip';
-      this.dipSubmerge = -0.95;
+      this.dipSubmerge = -.95;
       const glaze = this.getGlazePreset();
       this.dipBowl.setColor(glaze.wetColor);
       this.softBody.brittleness = glaze.brittleness;
@@ -817,32 +880,29 @@ export class SquishyWorkshopApp {
     this.emitSnapshot(true);
   }
 
-  public setWaxSubMode(mode: WaxSubMode): void {
-    if (mode === 'dry' && !this.isDipped()) return;
-    if (this.finishRoute !== 'wax') this.setFinishRoute('wax');
-    this.audio.unlock();
+  private startDrying(): void {
     this.audio.stopAllLoops();
-    this.waxSubMode = mode;
-    if (mode === 'dip') {
-      this.dipSubmerge = -0.95;
-    }
+    this.waxSubMode = 'dry';
     this.updateCameraFramingForState();
     this.emitSnapshot(true);
   }
 
   public setGlaze(glazeId: GlazeId): void {
+    if (this.finishRoute !== 'wax' || glazeId === this.glazeId || glazeId === this.glaze2Id) return;
+    const second = this.canDipLayer2Now();
+    if (!second && (this.glaze2Id ? this.surfaceState.averageCoat2 : this.surfaceState.averageCoat) > 0) return;
     this.audio.unlock();
     const preset = this.getGlazeById(glazeId);
 
-    if (this.glaze2Id || (this.canDipLayer2Now() && glazeId !== this.glazeId)) {
-      if (glazeId === this.glazeId || glazeId === this.glaze2Id) return;
+    if (this.glaze2Id || second) {
+      if (second) this.surfaceState.beginSecondCoat();
       this.glaze2Id = glazeId;
       this.waxSubMode = 'dip';
       this.dipSubmerge = -0.95;
       this.materialRig.applyGlaze2(preset);
       this.dipBowl.setColor(preset.wetColor);
       this.tabletopPhysics.setLayer2ShardColor(preset.dryColor);
-      this.softBody.brittleness = Math.max(this.softBody.brittleness, preset.brittleness);
+      this.softBody.brittleness = Math.max(this.getGlazePreset().brittleness, preset.brittleness);
       this.audio.playGlazeDip(0);
       this.updateCameraFramingForState();
       this.emitSnapshot(true);
@@ -860,6 +920,7 @@ export class SquishyWorkshopApp {
   }
 
   public setFlockColor(flockId: FlockColorId): void {
+    if (this.finishRoute !== 'flock' || this.surfaceState.averageFlock > 0) return;
     this.audio.unlock();
     this.flockColorId = flockId;
     const preset = this.getFlockPreset();
@@ -910,7 +971,7 @@ export class SquishyWorkshopApp {
       glbKey,
       mesh,
       restPos: bestPos.clone(),
-      boundVert: this.softBody.findClosestVertex(bestPos),
+      ...this.softBody.bindInterior(bestPos),
       baseRot,
       spawnAnim: silent ? 1 : 0,
     });
@@ -1132,6 +1193,7 @@ export class SquishyWorkshopApp {
     if (!silent) this.audio.unlock();
     this.audio.stopAllLoops();
     this.surfaceState.reset();
+    this.finishChosen = false;
     this.softBody.resetDeformation();
     this.tabletopPhysics.clear();
     this.lavaSystem.clear();
@@ -1144,6 +1206,8 @@ export class SquishyWorkshopApp {
     this.shadowDirty = true;
 
     this.glaze2Id = null;
+    this.dipBowl.setColor(this.getGlazePreset().wetColor);
+    this.softBody.brittleness = this.getGlazePreset().brittleness;
     this.lavaFlavor = 'none';
     this.lavaLevel = 0;
     this.lavaSystem.configure(null, 0);
@@ -1229,9 +1293,10 @@ export class SquishyWorkshopApp {
     this.pigmentId = rec.pigmentId ?? 'ice_blue';
     this.makeStep = 'squeeze';
     this.waxSubMode = rec.coatCoverage > 15 ? 'dry' : 'dip';
-    this.finishRoute = rec.finishRoute ?? 'wax';
+    this.finishRoute = rec.coatCoverage > 15 ? 'wax' : rec.finishRoute ?? 'wax';
+    this.finishChosen = true;
     this.glazeId = rec.glazeId;
-    this.glaze2Id = rec.glaze2Id ?? null;
+    this.glaze2Id = (rec.coat2Coverage ?? 0) > 15 && this.finishRoute === 'wax' ? rec.glaze2Id ?? null : null;
     this.flockColorId = rec.flockColorId ?? 'peach_fuzz';
     this.lavaFlavor = rec.lavaFlavor ?? 'none';
     this.lavaLevel = (rec.lavaLevel ?? 0) / 100;
@@ -1274,7 +1339,7 @@ export class SquishyWorkshopApp {
     } else if (rec.coatCoverage > 15) {
       this.surfaceState.fillCoatedAndDried(rec.coatCoverage / 100, Math.max(0.85, rec.dryness / 100));
     }
-    if ((rec.flockCoverage ?? 0) > 0 && rec.finishRoute === 'flock') {
+    if ((rec.flockCoverage ?? 0) > 0 && this.finishRoute === 'flock') {
       this.surfaceState.fillFlocked((rec.flockCoverage ?? 85) / 100);
     }
 
@@ -1325,7 +1390,7 @@ export class SquishyWorkshopApp {
       c.restPos.x = Math.max(-hx * 0.72, Math.min(hx * 0.72, c.restPos.x));
       c.restPos.y = Math.max(0.14, Math.min(hy * 1.75, c.restPos.y));
       c.restPos.z = Math.max(-hz * 0.68, Math.min(hz * 0.68, c.restPos.z));
-      c.boundVert = this.softBody.findClosestVertex(c.restPos);
+      Object.assign(c, this.softBody.bindInterior(c.restPos));
     }
   }
 
@@ -2040,7 +2105,7 @@ export class SquishyWorkshopApp {
     // Handoff on release so the dipping finger cannot also operate the dryer.
     if (this.tab === 'make' && this.makeStep === 'finish' && this.finishRoute === 'wax' &&
       this.waxSubMode === 'dip' && this.isDipped()) {
-      this.setWaxSubMode('dry');
+      this.startDrying();
     } else if (this.tab === 'make' && this.makeStep !== 'squeeze') {
       this.emitSnapshot(true);
     }
@@ -2197,6 +2262,7 @@ export class SquishyWorkshopApp {
       this.activePoke,
       this.surfaceState,
       this.squishyRig.matrixWorld,
+      this.tab === 'play' || (this.tab === 'make' && this.makeStep === 'squeeze'),
     );
     this.surfaceState.commitIfDirty();
 
@@ -2267,10 +2333,11 @@ export class SquishyWorkshopApp {
     for (const c of this.charms) {
       c.spawnAnim = Math.min(1, c.spawnAnim + dt * 5.2);
       const ease = 1 - Math.pow(1 - c.spawnAnim, 3);
-      const pos = this.softBody.sampleDeformationByVertex(c.boundVert, c.restPos, this.tmpV1);
+      const pos = this.tmpV1;
+      const thickness = this.softBody.sampleInterior(c.topVert, c.bottomVert, c.restPos, pos);
       c.mesh.position.copy(pos);
       c.mesh.position.y += (1 - ease) * 0.45;
-      c.mesh.scale.setScalar(ease);
+      c.mesh.scale.setScalar(ease * thickness);
       const dx = pos.x - c.restPos.x;
       const dz = pos.z - c.restPos.z;
       c.mesh.rotation.set(
@@ -2681,6 +2748,14 @@ export class SquishyWorkshopApp {
 
     const activeOrder = getActiveCustomerOrder(this.shop);
     const saleValuation = evaluateSquishySale(this.buildCraftSummary(), activeOrder);
+    const decorCounts = { piping_bag: 0, sauce_bottle: this.drizzleManager.strokes.length, tweezers: 0, sprinkle_shaker: 0 };
+    for (const item of this.toppings) {
+      if (item.kind === 'sprinkle') decorCounts.sprinkle_shaker++;
+      else if (item.isProceduralCream) decorCounts.piping_bag++;
+      else decorCounts.tweezers++;
+    }
+    // A very thin first pass is already a committed color.
+    const coverage = (value: number) => value > 0 ? Math.max(1, Math.round(value * 100)) : 0;
 
     return {
       tab: this.tab,
@@ -2689,6 +2764,8 @@ export class SquishyWorkshopApp {
       skinId: this.skinId,
       pigmentId: this.pigmentId,
       finishRoute: this.finishRoute,
+      finishLocked: this.finishLocked,
+      decorCounts,
       waxSubMode: this.waxSubMode,
       glazeId: this.glazeId,
       glaze2Id: this.glaze2Id,
@@ -2707,13 +2784,13 @@ export class SquishyWorkshopApp {
       sauceColor: this.sauceColor,
       sprinkleColor: this.sprinkleColor,
       fillingCounts,
-      pourPercent: Math.round(this.pourProgress * 100),
+      pourPercent: coverage(this.pourProgress),
       mixPercent: Math.round(this.mixProgress * 100),
       demoldPercent: Math.round(this.demoldProgress * 100),
-      coatPercent: Math.round(this.surfaceState.averageCoat * 100),
-      coat2Percent: Math.round(this.surfaceState.averageCoat2 * 100),
+      coatPercent: coverage(this.surfaceState.averageCoat),
+      coat2Percent: coverage(this.surfaceState.averageCoat2),
       dryPercent: Math.round(this.surfaceState.averageDryness * 100),
-      flockPercent: Math.round(this.surfaceState.averageFlock * 100),
+      flockPercent: coverage(this.surfaceState.averageFlock),
       crackPercent: Math.round(this.surfaceState.averageCrack * 100),
       packageStyle: this.packageStyle,
       packSealPercent: Math.round(this.packSealProgress * 100),
