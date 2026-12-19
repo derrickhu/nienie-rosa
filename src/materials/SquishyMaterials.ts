@@ -97,7 +97,7 @@ export function createSquishyMaterialRig(
     uLayer2Map: { value: surfaceState.layer2Texture },
   };
 
-  // --- 1. TRUE RGBA8 GRABPASS OPTICAL CORE SHADER (4 MATERIALS + MARBLE SWIRL + FLOCKING) ---
+  // --- 1. TRUE RGBA8 GRABPASS OPTICAL CORE SHADER (5 MATERIALS + MARBLE SWIRL + FLOCKING) ---
   const coreMaterial = new THREE.ShaderMaterial({
     lights: true,
     uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.lights), ...coreUniforms },
@@ -117,11 +117,14 @@ export function createSquishyMaterialRig(
       varying vec3 vRestPos;
       varying vec3 vRestDir;
       varying float vStrain;
+      varying float vDent;
 
       void main() {
         vRestPos = aRestPos;
         vRestDir = aRestDir;
         vStrain = aStrain;
+        // Local inward travel shades the hollow even after velocity settles.
+        vDent = smoothstep(.03, .52, dot(aRestPos - position, aRestDir));
 
         vec4 worldPosition = modelMatrix * vec4(position, 1.0);
         vec3 transformedNormal = normalize(normalMatrix * normal);
@@ -164,6 +167,7 @@ export function createSquishyMaterialRig(
       varying vec3 vRestPos;
       varying vec3 vRestDir;
       varying float vStrain;
+      varying float vDent;
 
       vec3 hash33(vec3 p) {
         p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -365,7 +369,7 @@ export function createSquishyMaterialRig(
         float strainWhite = smoothstep(0.18, 0.90, vStrain) * uStressWhitening * (1.0 - flock * 0.6);
         bodyColor = mix(bodyColor, vec3(0.98, 0.99, 1.0), clamp(strainWhite * 0.28, 0.0, 0.55));
 
-        vec3 lit = (bodyColor + specular) * mix(.52, 1., getShadowMask());
+        vec3 lit = (bodyColor * (1.0 - .39 * vDent) + specular) * mix(.52, 1., getShadowMask());
         gl_FragColor = vec4(clamp(lit, 0.0, 1.0), 1.0);
         #include <colorspace_fragment>
       }
@@ -418,14 +422,17 @@ export function createSquishyMaterialRig(
         attribute float aStrain;
         varying vec3 vRestPos;
         varying vec3 vRestDir;
-        varying float vStrain;`,
+        varying float vStrain;
+        varying float vDent;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
         vRestPos = aRestPos;
         vRestDir = aRestDir;
-        vStrain = aStrain;`,
+        vStrain = aStrain;
+        // Local inward travel shades the hollow even after velocity settles.
+        vDent = smoothstep(.03, .52, dot(aRestPos - position, aRestDir));`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -450,6 +457,7 @@ export function createSquishyMaterialRig(
         varying vec3 vRestPos;
         varying vec3 vRestDir;
         varying float vStrain;
+        varying float vDent;
 
         vec2 dirToOctUVShell(vec3 d) {
           vec3 n = d / (abs(d.x) + abs(d.y) + abs(d.z) + 1e-5);
@@ -531,7 +539,7 @@ export function createSquishyMaterialRig(
           baseCoatCol = mix(uInnerRimColor, uDryColor, 0.22);
         }
 
-        diffuseColor.rgb = baseCoatCol;`,
+        diffuseColor.rgb = baseCoatCol * (1.0 - .36 * vDent);`,
       )
       .replace(
         '#include <emissivemap_fragment>',

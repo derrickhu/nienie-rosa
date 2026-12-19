@@ -114,6 +114,14 @@ export class SurfaceStateMap {
     this.commitIfDirty();
   }
 
+  /** Replay the same finished piece without changing the pigments, flock or coats. */
+  public repairCracks(): void {
+    for (let i = 2; i < this.data.length; i += 4) this.data[i] = 0;
+    this.averageCrack = 0;
+    this.dirty = true;
+    this.commitIfDirty();
+  }
+
   /** Clear only wax coats (e.g. when switching finish route to bare or flock cleanly) */
   public clearWaxCoats(): void {
     const n = this.size * this.size;

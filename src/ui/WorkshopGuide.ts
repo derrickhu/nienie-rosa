@@ -1,3 +1,4 @@
+import { SKIN_PRESETS } from '../config/catalog';
 import type { WorkshopSnapshot } from '../workshop/SquishyWorkshopApp';
 
 export interface Guide {
@@ -17,10 +18,12 @@ const DECOR_GUIDES: Record<WorkshopSnapshot['activeDecorTool'], Guide> = {
 };
 
 export function playHint(s: WorkshopSnapshot): string {
+  if (s.lavaFlavor && s.lavaFlavor !== 'none' && s.lavaPercent === 0) return '流心挤完啦，点复原再捏';
   if (s.coatPercent > 10 && s.crackPercent < 100) {
     return s.lavaPercent > 0 ? '长按捏出流心' : '长按捏碎脆皮';
   }
-  return '轻戳回弹，长按深捏';
+  if (s.lavaFlavor && s.lavaFlavor !== 'none' && s.lavaPercent > 0) return '按扁捏捏，挤出夹心';
+  return SKIN_PRESETS.find(skin => skin.id === s.skinId)?.touchHint ?? '轻戳回弹，长按深捏';
 }
 
 export function makeGuide(s: WorkshopSnapshot): Guide {
@@ -28,9 +31,11 @@ export function makeGuide(s: WorkshopSnapshot): Guide {
     case 'mold':
       return s.pourPercent >= 100 ? { art: 10, hint: '模具灌满啦', next: '去调胶' }
         : { art: 1, hint: '长按模具倒胶', percent: s.pourPercent, motion: 'press' };
-    case 'mix':
-      return s.mixPercent >= 100 ? { art: 10, hint: '胶液搅匀啦', next: '去加料' }
-        : { art: 2, hint: '在胶液上画圈搅拌', percent: s.mixPercent, motion: 'swirl' };
+    case 'mix': {
+      const feel = SKIN_PRESETS.find(skin => skin.id === s.skinId)?.touchHint ?? '调胶';
+      return s.mixPercent >= 100 ? { art: 10, hint: `胶已拌匀 · ${feel}`, next: '去加料' }
+        : { art: 2, hint: `${feel} · 画圈搅拌`, percent: s.mixPercent, motion: 'swirl' };
+    }
     case 'fill': {
       const filled = s.lavaPercent > 0 || Object.values(s.fillingCounts).some(n => n > 0);
       const hint = s.fillCategory === 'lava'

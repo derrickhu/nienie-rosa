@@ -265,7 +265,6 @@ export class SquishyWorkshopApp {
   private isPattingFlock = false;
   private injectorPlunge = 0;
   private lastPipedPos: THREE.Vector3 | null = null;
-  private lastLavaBurstTime = 0;
 
   private charms: InternalCharmItem[] = [];
   private toppings: AttachedToppingItem[] = [];
@@ -729,6 +728,7 @@ export class SquishyWorkshopApp {
     this.softBody.applyGlobalBounce(0.55);
     this.refitCharmsInsideShape();
     this.clearDecorationsOnly();
+    this.lavaSystem.configure(this.getLavaPreset(), this.lavaLevel);
     this.audio.playCharmPlop(0);
     this.emitSnapshot(true);
   }
@@ -785,6 +785,7 @@ export class SquishyWorkshopApp {
     } else {
       this.lavaLevel = Math.min(1.0, this.lavaLevel + 0.30);
     }
+    this.softBody.resetDeformation();
     this.lavaSystem.configure(preset, this.lavaLevel);
     this.lavaInjector.setFlavorColor(preset.color);
     this.injectorPlunge = 1.0;
@@ -1010,6 +1011,26 @@ export class SquishyWorkshopApp {
     return val;
   }
 
+  /** Restore this recipe in place, including the original hand-placed details. */
+  public replaySqueeze(): void {
+    if (this.tab !== 'play' && !(this.tab === 'make' && this.makeStep === 'squeeze')) return;
+    this.cancelInput?.();
+    this.tabletopPhysics.clear();
+    this.softBody.resetDeformation();
+    this.surfaceState.repairCracks();
+    this.lavaSystem.configure(this.getLavaPreset(), this.lavaLevel);
+    for (const t of this.toppings) {
+      if (!t.detached) continue;
+      t.detached = false;
+      if (t.kind === 'sprinkle') this.toppingsGroup.add(t.mesh);
+      else this.attachDecoration(t.mesh);
+    }
+    this.drizzleManager.reattach(this.softBody);
+    this.shadowDirty = true;
+    this.audio.playCharmPlop(0);
+    this.emitSnapshot(true);
+  }
+
   public flipSquishy(): void {
     this.audio.unlock();
     this.targetRigFlipX = this.targetRigFlipX === 0 ? Math.PI : 0;
@@ -1067,6 +1088,7 @@ export class SquishyWorkshopApp {
     this.materialRig.applyGlaze(g1);
     this.materialRig.applyGlaze2(g2);
     this.softBody.applySkinPhysics(this.getSkinPreset());
+    this.softBody.brittleness = Math.max(g1.brittleness, g2.brittleness);
     this.tabletopPhysics.setShardColors(g1.dryColor, g1.innerRimColor);
     this.tabletopPhysics.setLayer2ShardColor(g2.dryColor);
     this.lavaSystem.configure(lavaPreset, 1.0);
@@ -1227,8 +1249,10 @@ export class SquishyWorkshopApp {
     this.materialRig.applyPigment(this.getPigmentPreset());
     this.materialRig.applyFlockColor(this.getFlockPreset());
     this.materialRig.applyGlaze(this.getGlazePreset());
+    this.softBody.brittleness = this.getGlazePreset().brittleness;
     if (this.glaze2Id) {
       const g2 = this.getGlazeById(this.glaze2Id);
+      this.softBody.brittleness = Math.max(this.softBody.brittleness, g2.brittleness);
       this.materialRig.applyGlaze2(g2);
       this.tabletopPhysics.setLayer2ShardColor(g2.dryColor);
     }
@@ -1564,6 +1588,8 @@ export class SquishyWorkshopApp {
       second = { id, x, y, dx, dy };
       const poke = this.activePoke;
       poke.mode = 'pair';
+      poke.holdDuration = 0;
+      this.lavaSystem.release();
       poke.depth = .1;
       poke.pair = { other: this.getRestPointFromHit(hit), amount: 0 };
       this.gesture = null;
@@ -1581,10 +1607,14 @@ export class SquishyWorkshopApp {
         this.lastPointerY = y;
       } else return;
       const pair = this.activePoke?.pair;
-      if (pair) pair.amount = pinchAmount(second.dx, second.dy, second.x - this.lastPointerX, second.y - this.lastPointerY);
+      if (pair) {
+        pair.amount = pinchAmount(second.dx, second.dy, second.x - this.lastPointerX, second.y - this.lastPointerY);
+        if (pair.amount >= -.22) this.activePoke!.holdDuration = 0;
+      }
     };
     const end = (cancel: boolean, id: number | null = owner, x?: number, y?: number) => {
       if (owner === null || (id !== owner && id !== second?.id)) return;
+      this.lavaSystem.release();
       if (second && !cancel) {
         if (id === owner) {
           owner = second.id;
@@ -1820,7 +1850,7 @@ export class SquishyWorkshopApp {
       radius: .42, depth: .20, holdDuration: 0,
     };
     if (!silent) {
-      this.softBody.applyTapImpulse(this.activePoke.localPoint, this.activePoke.inwardDir, 1.9, .41);
+      this.softBody.applyTapImpulse(this.activePoke.localPoint, this.activePoke.inwardDir, 1.9 * this.getSkinPreset().response.compliance, .41);
       this.audio.playSquishPress(x / this.viewW * 2 - 1, this.getEffectiveAudioKind());
     }
   }
@@ -2019,7 +2049,7 @@ export class SquishyWorkshopApp {
     const skin = this.getSkinPreset();
 
     if (this.activePoke?.mode === 'tap' && wasQuickTap) {
-      this.softBody.applyTapImpulse(this.activePoke.localPoint, this.activePoke.inwardDir, heldMs < 55 ? 2.8 : 1.2, .44);
+      this.softBody.applyTapImpulse(this.activePoke.localPoint, this.activePoke.inwardDir, (heldMs < 55 ? 2.8 : 1.2) * skin.response.compliance, .44);
       this.softBody.applyGlobalBounce(.46);
       this.audio.triggerHaptic('light');
     } else if (this.activePoke?.mode === 'stretch' && this.activePoke.pullVector) {
@@ -2049,7 +2079,7 @@ export class SquishyWorkshopApp {
         );
         this.softBody.applyGlobalBounce(-0.48 * elasticity, 0, 0);
       }
-      this.audio.playSquishRebound(panX, wasQuickTap ? 0.75 : 0.95, matAudioKind);
+      this.audio.playSquishRebound(panX, (wasQuickTap ? .75 : .95) * elasticity, matAudioKind);
       if (wasQuickTap && this.pointerDownX > 0 && this.pointerDownY > 0) {
         this.audio.triggerHaptic('light');
       }
@@ -2133,7 +2163,7 @@ export class SquishyWorkshopApp {
     this.shapeFit += (fit - this.shapeFit) * Math.min(1, dt * 12);
     const pull = this.activePoke?.mode === 'stretch' ? this.activePoke.pullVector?.length() ?? 0 : 0;
     const spread = Math.max(0, this.activePoke?.pair?.amount ?? 0);
-    const margin = pull * .26 + spread * .19;
+    const margin = pull * .26 + spread * .19 + this.softBody.spreadMargin;
     this.stretchMargin += (margin - this.stretchMargin) * Math.min(1, dt * (margin ? 15 : 6));
     const effectiveDist = this.camDist * portraitScale * this.shapeFit * (1 + this.stretchMargin);
 
@@ -2153,7 +2183,8 @@ export class SquishyWorkshopApp {
         this.activePoke.mode = 'hold';
         this.activePoke.holdDuration = 0;
       }
-      this.activePoke.holdDuration += dt;
+      if (this.activePoke.pair && this.activePoke.pair.amount >= -.22) this.activePoke.holdDuration = 0;
+      else this.activePoke.holdDuration += dt;
       if (this.activePoke.mode === 'hold') {
         const pressure = 1 - Math.exp(-this.activePoke.holdDuration * 7);
         this.activePoke.depth = this.gesture ? .20 + pressure * .40 : .29 + pressure * .33;
@@ -2190,38 +2221,22 @@ export class SquishyWorkshopApp {
           useLayer2,
         );
 
-        // Hairline cracks alone never release filling.
-        if (canOozeNow && feedback.shellBreakthrough) {
-          this.lastLavaBurstTime = performance.now();
-          if (this.lavaSystem.emitBurst(feedback.crackWorldPoint, feedback.crackWorldNormal, 1,
-            this.softBody.meshData.halfExtents)) this.audio.playLavaOoze(panX);
-        }
       }
     }
-    // Continuing pressure can shed flakes on the same frame as a liquid pulse.
-    if (canOozeNow && !feedback.shellBreakthrough && this.activePoke?.mode === 'hold' && this.activePoke.holdDuration > 0.14) {
-      // Bare, flocked, or already-cracked lava squishy oozes rich liquid continuously while squeezed firmly!
-      const [hx, hy, hz] = this.softBody.meshData.halfExtents;
-      const dir = this.tmpV3
-        .set(
-          this.activePoke.localPoint.x / hx,
-          (this.activePoke.localPoint.y - hy) / hy,
-          this.activePoke.localPoint.z / hz,
-        )
-        .normalize();
-      const loc = this.surfaceState.sampleAtDir(dir);
-      const isOpen = loc.coat < .14 || loc.crack >= .78;
-      const now = performance.now();
-      if (isOpen && now - this.lastLavaBurstTime > 230) {
-        this.lastLavaBurstTime = now;
-        const dp = this.softBody.sampleDeformationAtRest(this.activePoke.localPoint, this.tmpV1);
-        const wp = dp.clone().applyMatrix4(this.squishyRig.matrixWorld);
-        const wn = this.activePoke.inwardDir.clone().negate().transformDirection(this.squishyRig.matrixWorld).normalize();
-        if (this.lavaSystem.emitBurst(wp, wn, 0.72, this.softBody.meshData.halfExtents)) {
-          this.audio.playLavaOoze(panX);
-        }
+
+    // Crack, compress and dispense are separate events. A moving or lifted finger
+    // closes the outlet. A new press must build pressure again at its own contact.
+    const poke = this.activePoke;
+    if (canOozeNow && poke && feedback.open && feedback.compression > 0 && poke.holdDuration >= .12) {
+      const origin = this.softBody.sampleDeformationAtRest(poke.localPoint, this.tmpV1)
+        .applyMatrix4(this.squishyRig.matrixWorld);
+      const outward = this.tmpV2.copy(poke.inwardDir).negate().transformDirection(this.squishyRig.matrixWorld);
+      const amount = this.lavaSystem.squeeze(dt, feedback.compression, origin, outward, this.softBody.meshData.halfExtents);
+      if (amount > 0) {
+        this.softBody.drainAt(poke.localPoint, amount);
+        this.audio.playLavaOoze(panX, Math.min(1, amount / .088));
       }
-    }
+    } else this.lavaSystem.release();
 
     // Step viscous molten lava creeping down sides & spreading glossy tabletop puddles!
     this.lavaSystem.step(dt, this.softBody.meshData.halfExtents);
@@ -2560,8 +2575,8 @@ export class SquishyWorkshopApp {
 
     this.rigPosY += (targetRigY - this.rigPosY) * Math.min(1, dt * 7.5);
     this.rigFlipX += (this.targetRigFlipX - this.rigFlipX) * Math.min(1, dt * 7.5);
-    const [, hy] = this.softBody.meshData.halfExtents;
-    this.squishyRig.position.y = this.rigPosY + (Math.sin(this.rigFlipX * 0.5) > 0.7 ? hy * 2 : 0);
+    const flippedLift = this.softBody.peakHeight * this.squishyRig.scale.y;
+    this.squishyRig.position.y = this.rigPosY + (Math.sin(this.rigFlipX * .5) > .7 ? flippedLift : 0);
     this.squishyRig.rotation.x = this.rigFlipX;
 
     // 8. Hairdryer
@@ -2680,7 +2695,9 @@ export class SquishyWorkshopApp {
       canDipLayer2: this.canDipLayer2Now(),
       flockColorId: this.flockColorId,
       lavaFlavor: this.lavaFlavor,
-      lavaPercent: Math.round(this.lavaLevel * 100),
+      // A saved recipe and the injector retain the original dose. Play shows what remains.
+      lavaPercent: Math.round((this.tab === 'play' || this.makeStep === 'squeeze'
+        ? this.lavaSystem.lavaRemaining : this.lavaLevel) * 100),
       fillCategory: this.fillCategory,
       decorated: this.hasDecorations(),
       activeDecorTool: this.activeDecorTool,

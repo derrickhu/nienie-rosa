@@ -19,7 +19,8 @@ export type SkinId =
   | 'water_jelly'
   | 'glitter_slime'
   | 'slow_butter'
-  | 'fluffy_mochi';
+  | 'fluffy_mochi'
+  | 'cream_mud';
 
 export type PigmentId =
   | 'ice_blue'
@@ -113,6 +114,16 @@ export interface SkinPreset {
   label: string;
   labelEn: string;
   feelTag: string;
+  touchHint: string;
+  /** Loaded response is independent of the free spring and memory on release. */
+  response: {
+    compliance: number;
+    spread: number;
+    squash: number;
+    stretch: number;
+    collapse: number;
+    creep: number;
+  };
   swatch: string;
   coreColor: string;
   attenuationColor: string;
@@ -133,7 +144,7 @@ export interface SkinPreset {
   globalDamping: number;
   plasticity: number;
   reboundRate: number;
-  audioKind: 'jelly' | 'butter' | 'mochi';
+  audioKind: 'jelly' | 'butter' | 'mochi' | 'cream';
 }
 
 export interface PigmentPreset {

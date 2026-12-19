@@ -66,6 +66,7 @@ const ICON_KEYS = [
   'tool_tweezers',
   'tool_sprinkle_shaker',
   'tool_hairdryer',
+  'topping_cream',
   'topping_bow',
   'topping_macaron',
   'topping_oreo',
@@ -482,7 +483,7 @@ export class WeChatCanvasUI {
     if (snap.tab === 'make') this.drawStepTitle(snap, iconY);
     if (tactile) {
       const cy = top + Math.min(90, H * .096);
-      this.lettering(this.toastText || playHint(snap), W / 2, cy, 22);
+      this.lettering(this.toastText || playHint(snap), W / 2, cy, 22, W - 34);
       this.lettering('滑动揉搓   ·   向外拉伸   ·   双指挤压', W / 2, cy + 29, 14);
       this.drawPlayBottomDock(snap, bottom);
     } else if (snap.tab === 'make') {
@@ -535,10 +536,18 @@ export class WeChatCanvasUI {
   private drawPlayBottomDock(snap: WorkshopSnapshot, bottom: number): void {
     const { width: W } = this.metrics;
     const y = bottom - 51;
-    this.iconButton(W / 2 - 102, y, 13, '翻底', () => this.app.flipSquishy());
-    this.iconButton(W / 2, y, 12, '收藏', () => this.saveRecipe());
-    this.iconButton(W / 2 + 102, y, 11, '打包', () => this.app.setTab('pack'));
-    if (snap.coatPercent > 10 && snap.crackPercent > 0) this.lettering(`脆皮已碎 ${snap.crackPercent}%`, W / 2, bottom - 105, 13);
+    const pitch = Math.min(98, (W - 8) / 4);
+    this.iconButton(W / 2 - 1.5 * pitch, y, 13, '翻底', () => this.app.flipSquishy());
+    this.iconButton(W / 2 - .5 * pitch, y, 'shape_' + snap.shapeId, '复原', () => {
+      this.app.replaySqueeze();
+      this.showToast('复原啦，再捏一次');
+    });
+    this.iconButton(W / 2 + .5 * pitch, y, 12, '收藏', () => this.saveRecipe());
+    this.iconButton(W / 2 + 1.5 * pitch, y, 11, '打包', () => this.app.setTab('pack'));
+    const status: string[] = [];
+    if (snap.coatPercent > 10 && snap.crackPercent > 0) status.push(`脆皮已碎 ${snap.crackPercent}%`);
+    if (snap.lavaFlavor && snap.lavaFlavor !== 'none') status.push(`流心剩余 ${snap.lavaPercent}%`);
+    if (status.length) this.lettering(status.join('   ·   '), W / 2, bottom - 105, 14);
     this.panels.push({ x: 0, y: bottom - 86, w: W, h: 86 });
   }
 
@@ -747,7 +756,7 @@ export class WeChatCanvasUI {
         break;
       case 'mix': {
         const sample = { water_jelly: 'shape_crystal_ball', glitter_slime: 'fill_pearl_beads',
-          slow_butter: 'shape_butter', fluffy_mochi: 'shape_mochi_pillow' };
+          slow_butter: 'shape_butter', fluffy_mochi: 'shape_mochi_pillow', cream_mud: 'topping_cream' };
         for (const skin of SKIN_PRESETS) {
           items.push({ name: skin.id === 'slow_butter' ? '慢回泥' : skin.label,
             art: sample[skin.id], active: s.skinId === skin.id,

@@ -1,3 +1,4 @@
+import type { SkinPreset } from '../types/squishy';
 import {
   createPlatformAudioContext,
   getWx,
@@ -20,7 +21,7 @@ import {
  *   - Web & WeChat PC DevTools: callback+Promise-safe WebAudio with gentle stereo panning
  */
 
-export type MaterialAudioKind = 'jelly' | 'butter' | 'mochi';
+export type MaterialAudioKind = SkinPreset['audioKind'];
 
 const STEM_NAMES = [
   'crack_micro_01',
@@ -324,10 +325,10 @@ export class AsmrAudioEngine {
       this.triggerHaptic('medium');
       return;
     }
-    if (kind === 'mochi') {
+    if (kind === 'mochi' || kind === 'cream') {
       this.playStem('squish_mochi_press', {
-        gain: 0.76,
-        rate: 0.95 + Math.random() * 0.10,
+        gain: kind === 'cream' ? .55 : .76,
+        rate: (kind === 'cream' ? .79 : .95) + Math.random() * .10,
         pan: panX * 0.55,
       });
       this.triggerHaptic('light');
@@ -353,13 +354,13 @@ export class AsmrAudioEngine {
     const stem: StemName =
       kind === 'butter'
         ? 'squish_butter_rebound'
-        : kind === 'mochi'
+        : kind === 'mochi' || kind === 'cream'
           ? 'squish_mochi_rebound'
           : 'squish_rebound_01';
 
     this.playStem(stem, {
-      gain: Math.min(0.80, 0.44 + strength * 0.34),
-      rate: 0.92 + Math.random() * 0.16,
+      gain: Math.min(.8, .34 + strength * .44),
+      rate: (kind === 'cream' ? .76 : .92) + Math.random() * .16,
       pan: panX * 0.55,
     });
   }
@@ -388,16 +389,16 @@ export class AsmrAudioEngine {
   }
 
   /** Viscous molten cheese / jam oozing squelch when squeezing a lava-filled squishy! */
-  public playLavaOoze(panX = 0): void {
+  public playLavaOoze(panX = 0, dose = 1): void {
     const now = performance.now();
     if (now - this.lastLavaTime < 260) return;
     this.lastLavaTime = now;
     this.playStem('lava_ooze', {
-      gain: 0.80,
-      rate: 0.92 + Math.random() * 0.16,
-      pan: panX * 0.6,
+      gain: .34 + dose * .46,
+      rate: 1.1 - .18 * dose + Math.random() * .09,
+      pan: panX * .6,
     });
-    this.triggerHaptic('medium');
+    this.triggerHaptic(dose > .7 ? 'medium' : 'light');
   }
 
   /** Crisp clear OPP plastic zip-bag crinkle & seal zip sound! */

@@ -28,7 +28,7 @@ function mount() {
     getWindowInfo: () => ({ windowWidth: 375, windowHeight: 667, safeArea: { top: 20, bottom: 667 } }),
   });
   const app = {
-    setTab: vi.fn(), setMakeStep: vi.fn(), flipSquishy: vi.fn(),
+    setTab: vi.fn(), setMakeStep: vi.fn(), flipSquishy: vi.fn(), replaySqueeze: vi.fn(),
     setShape: vi.fn(), setFinishRoute: vi.fn(), stepMakeBy: vi.fn(), setPigment: vi.fn(),
     setSkin: vi.fn(), setFillingCategory: vi.fn(), addFilling: vi.fn(), setDecorColor: vi.fn(),
     setPipingNozzle: vi.fn(), setCreamColor: vi.fn(), setActiveTopping: vi.fn(),
@@ -50,6 +50,19 @@ function mount() {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('微信工作台', () => {
+  it('流心挤空后引导复原，取消点击不触发，复原与打包分开', () => {
+    const { app, ui, choose } = mount();
+    const done = snapshot({ makeStep: 'squeeze', lavaFlavor: 'matcha', lavaPercent: 0, crackPercent: 15 });
+    expect(playHint(done)).toContain('复原');
+    ui.render(done);
+    choose('复原', true);
+    expect(app.replaySqueeze).not.toHaveBeenCalled();
+    choose('复原');
+    expect(app.replaySqueeze).toHaveBeenCalledOnce();
+    expect(app.setTab).not.toHaveBeenCalled();
+    ui.dispose();
+  });
+
   it('立体确认按钮按下时保持原命中区，滑出后回到原点也不覆盖进度', () => {
     const { app, ui, choose } = mount();
     ui.render(snapshot({ decorated: true }));
@@ -115,6 +128,8 @@ describe('微信工作台', () => {
     ui.render(snapshot({ makeStep: 'mix', mixPercent: 73, pigmentId: 'ice_blue' }));
     expect(labels.get('星光流沙')![1]).toBeLessThan(200);
     expect(labels.get('樱花粉')![1]).toBeGreaterThan(450);
+    choose('奶油泥');
+    expect(app.setSkin).toHaveBeenCalledWith('cream_mud');
     choose('星光流沙');
     choose('樱花粉');
     expect(app.setSkin).toHaveBeenCalledWith('glitter_slime');

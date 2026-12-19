@@ -1,3 +1,4 @@
+import { FillingStrand } from './FillingStrand';
 import * as THREE from 'three';
 import type { LavaPreset } from '../types/squishy';
 
@@ -24,7 +25,10 @@ export class LavaOozeSystem {
 
   private readonly maxDrops = 110;
   private readonly dropGeo = new THREE.SphereGeometry(1, 14, 10);
-  private readonly puddleGeo = new THREE.CylinderGeometry(1, 1.06, 0.24, 18);
+  private readonly strand: FillingStrand;
+  private squeezedFor = 0;
+  private pulseIn = 0;
+  private feeding = false;
   private readonly mat: THREE.MeshPhysicalMaterial;
 
   private viscosity = 0.84;
@@ -36,14 +40,17 @@ export class LavaOozeSystem {
       color: '#ffbe34',
       emissive: new THREE.Color('#e89614'),
       emissiveIntensity: 0.24,
-      roughness: 0.06,
+      roughness: 0.21,
       metalness: 0.0,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
+      clearcoatRoughness: .16,
     });
+    this.strand = new FillingStrand(this.mat);
+    this.group.add(this.strand.mesh);
   }
 
   public configure(preset: LavaPreset | null, fillLevel: number): void {
+    this.clear();
     if (!preset || fillLevel <= 0) {
       this.active = false;
       this.lavaRemaining = 0;
@@ -57,7 +64,33 @@ export class LavaOozeSystem {
   }
 
   public isActive(): boolean {
-    return this.active && this.lavaRemaining > 0.02;
+    return this.active && this.lavaRemaining > 0;
+  }
+
+  public release(): void {
+    this.squeezedFor = this.pulseIn = 0;
+    this.feeding = false;
+  }
+
+  /** The shell must already be open and the surface must stay compressed.
+   * Returns the amount lost, so both the reservoir and body use the same dose. */
+  public squeeze(dt: number, compression: number, point: THREE.Vector3, normal: THREE.Vector3,
+    halfExtents: [number, number, number]): number {
+    if (!this.isActive() || compression < .21) {
+      this.release();
+      return 0;
+    }
+    this.squeezedFor += dt;
+    if (this.squeezedFor < .065) return 0;
+    this.feeding = true;
+    this.strand.feed(point, normal, compression);
+    this.pulseIn -= dt;
+    if (this.pulseIn > 0) return 0;
+    const before = this.lavaRemaining;
+    const intensity = THREE.MathUtils.clamp(compression * 1.36, .32, 1);
+    this.pulseIn = .15 + this.viscosity * .16 - .075 * intensity;
+    this.emitBurst(point, normal, intensity, halfExtents);
+    return before - this.lavaRemaining;
   }
 
   /**
@@ -72,28 +105,29 @@ export class LavaOozeSystem {
   ): boolean {
     if (!this.isActive()) return false;
 
-    const count = Math.max(2, Math.min(8, Math.round(2 + intensity * 6)));
-    this.lavaRemaining = Math.max(0, this.lavaRemaining - count * 0.011);
+    const count = Math.min(Math.ceil(this.lavaRemaining / .011), Math.round(2 + intensity * 6));
+    this.lavaRemaining = Math.max(0, this.lavaRemaining - count * .011);
+    if (this.lavaRemaining < .005) this.lavaRemaining = 0;
 
-    const [hx, , hz] = halfExtents;
+    const flowScale = Math.min(1.2, halfExtents[2] / .52);
     for (let i = 0; i < count; i++) {
       if (this.drops.length >= this.maxDrops) {
         const old = this.drops.shift();
         if (old) this.group.remove(old.mesh);
       }
 
-      const radius = 0.042 + Math.random() * 0.044;
+      const radius = .045 + Math.random() * .034;
       const mesh = new THREE.Mesh(this.dropGeo, this.mat);
       mesh.scale.set(radius * 1.15, radius * 0.85, radius * 1.15);
 
       // Start right at the squeeze/crack aperture, slightly biased toward the front-camera side (+Z)
       // so the player watches thick glossy cheese/jam spill right over the front edge!
-      const jitterX = (Math.random() - 0.5) * 0.22;
-      const jitterZ = (Math.random() - 0.35) * 0.18;
+      const jitterX = (Math.random() - .5) * .105;
+      const jitterZ = (Math.random() - .5) * .095;
       mesh.position.set(
-        Math.max(-hx * 1.05, Math.min(hx * 1.05, worldPoint.x + jitterX)),
+        worldPoint.x + jitterX,
         Math.max(0.08, worldPoint.y + (Math.random() - 0.25) * 0.06),
-        Math.max(-hz * 1.05, Math.min(hz * 1.08, worldPoint.z + jitterZ)),
+        worldPoint.z + jitterZ,
       );
 
       // Viscous squirt: oozes gently outward & slightly forward (+Z) rather than flying far away
@@ -101,7 +135,7 @@ export class LavaOozeSystem {
       const vel = new THREE.Vector3(
         worldNormal.x * outSpeed + (Math.random() - 0.5) * 0.55,
         0.16 + Math.random() * 0.28,
-        Math.max(0.18, worldNormal.z * outSpeed + 0.32 + Math.random() * 0.45),
+        (worldNormal.z * outSpeed + (worldPoint.z < -.1 ? -.54 : .54)) * flowScale,
       );
 
       this.group.add(mesh);
@@ -111,7 +145,7 @@ export class LavaOozeSystem {
         baseRadius: radius,
         age: 0,
         state: 'ooze',
-        targetPuddleScale: radius * (2.6 + Math.random() * 2.4),
+        targetPuddleScale: radius * (2.35 + Math.random() * 1.4),
         puddleProgress: 0,
       });
     }
@@ -120,6 +154,7 @@ export class LavaOozeSystem {
   }
 
   public step(dt: number, halfExtents: [number, number, number]): void {
+    this.strand.step(dt, this.feeding, this.viscosity, halfExtents);
     if (this.drops.length === 0) return;
     const h = Math.min(dt, 0.033);
     const [hx, hy, hz] = halfExtents;
@@ -169,7 +204,6 @@ export class LavaOozeSystem {
       // Reach studio tabletop -> smoothly flatten into a glistening molten lava puddle!
       if (d.mesh.position.y <= 0.024) {
         d.state = 'puddle';
-        d.mesh.geometry = this.puddleGeo;
         d.mesh.position.y = 0.011;
         d.mesh.rotation.set(0, Math.random() * Math.PI * 2, 0);
         d.vel.set(0, 0, 0);
@@ -181,13 +215,15 @@ export class LavaOozeSystem {
     for (const d of this.drops) {
       this.group.remove(d.mesh);
     }
+    this.release();
+    this.strand.mesh.visible = false;
     this.drops = [];
   }
 
   public dispose(): void {
     this.clear();
     this.dropGeo.dispose();
-    this.puddleGeo.dispose();
+    this.strand.dispose();
     this.mat.dispose();
   }
 }

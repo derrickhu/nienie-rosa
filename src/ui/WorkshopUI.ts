@@ -369,7 +369,7 @@ export class WorkshopUI {
       playIt.textContent = '尽情把玩 Play';
       playIt.onclick = () => this.app.setTab('play');
 
-      ctas.append(makeAnother, packBtn, playIt);
+      ctas.append(makeAnother, this.replayButton(), packBtn, playIt);
       dock.appendChild(ctas);
       return;
     }
@@ -617,6 +617,14 @@ export class WorkshopUI {
     dock.appendChild(wrap);
   }
 
+  private replayButton(): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.className = 'pill-cta';
+    button.textContent = '复原';
+    button.onclick = () => this.app.replaySqueeze();
+    return button;
+  }
+
   private renderPlayBottomDock(dock: HTMLElement): void {
     const bar = document.createElement('div');
     bar.className = 'play-pill-bar';
@@ -630,7 +638,7 @@ export class WorkshopUI {
     flipBtn.title = '翻转捏捏底部';
     flipBtn.innerHTML = `<span class="g-icon">⇅</span><span class="g-label">翻底</span>`;
     flipBtn.onclick = () => this.app.flipSquishy();
-    bar.appendChild(flipBtn);
+    bar.append(flipBtn, this.replayButton());
 
     dock.appendChild(bar);
   }

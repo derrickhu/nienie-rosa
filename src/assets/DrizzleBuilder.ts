@@ -132,6 +132,16 @@ export class DrizzleManager {
     stroke.mesh.geometry = nextGeo;
   }
 
+  public reattach(squishy: SoftBodySquishy): void {
+    for (const stroke of this.strokes) {
+      stroke.detached = false;
+      stroke.mesh.position.set(0, 0, 0);
+      stroke.mesh.quaternion.identity();
+      this.group.add(stroke.mesh);
+      this.rebuildStrokeGeometry(stroke, squishy);
+    }
+  }
+
   public clear(): void {
     for (const s of this.strokes) {
       this.group.remove(s.mesh);

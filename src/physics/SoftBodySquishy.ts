@@ -27,6 +27,9 @@ export interface ActivePoke {
 export interface DeformationFeedback {
   /** Instantaneous peak deformation velocity (drives silicone squish audio!) */
   squishVelocity: number;
+  /** Measured inward displacement or reduction in span, never a contact timer. */
+  compression: number;
+  open: boolean;
   /** Current total strain energy [0..1] */
   strainEnergy: number;
   /** Newly cracked shell ratio on this frame (drives ASMR crack grains + 3D shards!) */
@@ -57,6 +60,19 @@ export class SoftBodySquishy {
   private plastic!: Float32Array;
   private tempDisp!: Float32Array;
   private faceNormAcc!: Float32Array;
+  private response!: SkinPreset['response'];
+  // Permanent volume loss and its smoothed visible value, both per vertex.
+  private drainTarget!: Float32Array;
+  private drain!: Float32Array;
+  private settling = 0;
+  private drained = 0;
+  public peakHeight = 0;
+
+  public get spreadMargin(): number {
+    return Math.max(0, -this.squashY - .12) * .34;
+  }
+  private readonly contactA = new THREE.Vector3();
+  private readonly contactB = new THREE.Vector3();
 
   // Tactile parameters (explicitly differentiated across Water Jelly / Glitter / Slow Butter / Fluffy Mochi!)
   public stiffness = 64;
@@ -93,6 +109,7 @@ export class SoftBodySquishy {
   }
 
   public applySkinPhysics(skin: SkinPreset): void {
+    this.response = skin.response;
     this.stiffness = skin.stiffness;
     this.damping = skin.damping;
     this.globalStiffness = skin.globalStiffness;
@@ -120,9 +137,9 @@ export class SoftBodySquishy {
     this.plastic = new Float32Array(n * 3);
     this.tempDisp = new Float32Array(n * 3);
     this.faceNormAcc = new Float32Array(n * 3);
-    this.storedShellStress = 0;
-
-    this.syncGeometries(0.011);
+    this.drainTarget = new Float32Array(n);
+    this.drain = new Float32Array(n);
+    this.resetDeformation();
     // Compute generous static bounding sphere once (zero per-frame sphere recalculation!)
     this.coreGeometry.computeBoundingSphere();
     if (this.coreGeometry.boundingSphere) {
@@ -135,6 +152,10 @@ export class SoftBodySquishy {
   }
 
   public resetDeformation(): void {
+    this.drain.fill(0);
+    this.drainTarget.fill(0);
+    this.settling = 0;
+    this.drained = 0;
     this.disp.fill(0);
     this.vel.fill(0);
     this.plastic.fill(0);
@@ -150,6 +171,37 @@ export class SoftBodySquishy {
     (strainAttr.array as Float32Array).fill(0);
     strainAttr.needsUpdate = true;
     this.syncGeometries(0.011);
+  }
+
+  /** Losing filling draws the skin inward around the actual exit, including the
+   * upper silhouette above a side puncture. Repeated losses saturate smoothly. */
+  public drainAt(point: THREE.Vector3, amount: number): void {
+    if (!(amount > 0)) return;
+    const { restPositions: rest, halfExtents: [hx, hy, hz] } = this.meshData;
+    const dose = Math.min(1 - this.drained, amount);
+    this.drained += dose;
+    const collapse = dose * this.response.collapse;
+    for (let i = 0; i < this.drain.length; i++) {
+      const dx = (rest[3 * i] - point.x) / hx;
+      const dy = (rest[3 * i + 1] - point.y) / hy;
+      const dz = (rest[3 * i + 2] - point.z) / hz;
+      const local = Math.exp(-4.4 * dx * dx - .21 * dy * dy - .43 * dz * dz);
+      const loss = 1 - Math.exp(-collapse * (.43 + 5.1 * local));
+      this.drainTarget[i] += (.76 - this.drainTarget[i]) * loss;
+    }
+    this.settling = .5;
+  }
+
+  private measureCompression(poke: ActivePoke): number {
+    const a = this.sampleDeformationAtRest(poke.localPoint, this.contactA);
+    if (poke.mode === 'pair' && poke.pair) {
+      const b = this.sampleDeformationAtRest(poke.pair.other, this.contactB);
+      const span = poke.localPoint.distanceTo(poke.pair.other);
+      return THREE.MathUtils.clamp(1 - a.distanceTo(b) / Math.max(.01, span), 0, 1);
+    }
+    const depth = a.sub(poke.localPoint).dot(poke.inwardDir);
+    const height = this.meshData.halfExtents[1] * 2;
+    return THREE.MathUtils.clamp(Math.max(depth / height, -this.squashY), 0, 1);
   }
 
   /** Instant bouncy impulse (used by Tap gesture or charm drop) */
@@ -224,7 +276,13 @@ export class SoftBodySquishy {
     const { restPositions, halfExtents, neighborOffsets, neighborIndices, vertexCount } = this.meshData;
     const [hx, hy, hz] = halfExtents;
 
-    if (activePoke?.mode !== 'hold') this.storedShellStress = 0;
+    const pair = activePoke?.mode === 'pair' ? activePoke.pair : undefined;
+    const pressing = (activePoke?.mode === 'hold' && activePoke.depth > .12) ||
+      (pair && pair.amount < -.22 && (activePoke?.holdDuration ?? 0) >= .12);
+    if (!pressing) this.storedShellStress = 0;
+    let open = false;
+    const response = this.response;
+    const softness = response.compliance + response.creep * (1 - Math.exp(-3 * (activePoke?.holdDuration ?? 0)));
 
     let newlyCracked = 0;
     let shellBreakthrough = false;
@@ -243,14 +301,15 @@ export class SoftBodySquishy {
         .normalize();
 
       const localState = surfaceState.sampleAtDir(this.tmpDir);
-      if (activePoke.mode === 'hold') {
+      open = localState.coat < .2 || localState.dry < .45 || localState.crack >= .78;
+      if (pressing) {
         if (this.stressDirection.dot(this.tmpDir) < .94 || activePoke.holdDuration <= clampedDt) {
           this.storedShellStress = 0;
           this.stressDirection.copy(this.tmpDir);
         }
-        if (localState.dry >= .45 && localState.coat >= .2 && localState.crack < .78) {
+        if (!open) {
           // Stage 1: Tactile shell tension + localized hairline spiderweb right under fingertip (~0.26s)
-          effectiveDepthScale = 0.42 + 0.36 * (this.storedShellStress / Math.max(0.05, this.shellYieldStrength));
+          effectiveDepthScale = .46 + .38 * Math.min(1, this.storedShellStress / Math.max(.05, this.shellYieldStrength));
           const stressAdd = clampedDt * (1.45 + activePoke.holdDuration * 1.65);
           this.storedShellStress += stressAdd;
 
@@ -258,12 +317,12 @@ export class SoftBodySquishy {
           const pre = surfaceState.applyCrackStress(
             this.tmpDir,
             0.91,
-            clampedDt * 0.45 * this.brittleness,
+            clampedDt * .45 * this.brittleness,
             this.brittleness,
           );
           newlyCracked += pre.deltaCrack * 2.4 + pre.newlyShatteredRatio * 1.5;
 
-          if (this.storedShellStress >= this.shellYieldStrength) {
+          if (this.storedShellStress >= this.shellYieldStrength && this.measureCompression(activePoke) >= .095) {
             // Stage 2: Crisp THUMB-SIZED breakthrough (~5-7% per press -> 12-15 delicious crunches per loaf!)
             shellBreakthrough = true;
             this.storedShellStress = 0;
@@ -274,11 +333,12 @@ export class SoftBodySquishy {
               this.brittleness,
             );
             newlyCracked += burst.deltaCrack * 8.0 + burst.newlyShatteredRatio * 6.5 + 0.14;
-            this.applyTapImpulse(activePoke.localPoint, activePoke.inwardDir, 4.2, activePoke.radius * 1.25);
+            this.applyTapImpulse(activePoke.localPoint, activePoke.inwardDir, 2.8 * softness, activePoke.radius);
+            effectiveDepthScale = 1;
           }
         } else if (localState.crack >= .78) {
           // Stage 3: Plush deep Q-弹 squish + gentle fingertip-guided crumbling ONLY where thumb moves!
-          effectiveDepthScale = 1.15;
+          effectiveDepthScale = 1.04;
           const spread = surfaceState.applyCrackStress(
             this.tmpDir,
             0.88,
@@ -309,26 +369,15 @@ export class SoftBodySquishy {
         }
       }
       activePoke.rubDistance = 0;
-
-      if (newlyCracked > 0.0025 || shellBreakthrough) {
-        this.tmpCrackPt.copy(activePoke.localPoint).applyMatrix4(meshMatrixWorld);
-        this.tmpCrackNorm
-          .copy(activePoke.inwardDir)
-          .negate()
-          .transformDirection(meshMatrixWorld)
-          .normalize();
-        crackWorldPoint = this.tmpCrackPt;
-        crackWorldNormal = this.tmpCrackNorm;
-      }
     }
 
-    // 1.5 Step Whole-Body Spring Modes (wild 4-oscillation jelly wobble vs 3.5-second slow-rebound butter!)
-    const pair = activePoke?.mode === 'pair' ? activePoke.pair : undefined;
+    // Loaded response controls the squeeze, the free spring controls rebound.
     const slide = activePoke?.mode === 'drag' || activePoke?.mode === 'rub' ? activePoke.slide : undefined;
     const targetSquash = pair ? -.025 - pair.amount * .29 : activePoke
       ? activePoke.mode === 'stretch' && activePoke.pullVector
         ? Math.min(0.26, activePoke.pullVector.y * 0.45)
-        : -(activePoke.mode === 'hold' ? .195 : .13) * effectiveDepthScale * Math.min(1, activePoke.depth / .42)
+        : -(activePoke.mode === 'hold' ? response.squash : response.squash * .57) *
+          effectiveDepthScale * Math.min(1, activePoke.depth / .45)
       : this.globalPlasticY;
     const targetShearX = pair ? 0 : slide ? slide.x * .64 : activePoke
       ? activePoke.mode === 'stretch' && activePoke.pullVector
@@ -348,8 +397,10 @@ export class SoftBodySquishy {
       this.globalPlasticY *= Math.exp(-this.reboundRate * clampedDt);
     }
 
-    const globalK = this.globalStiffness;
-    const globalDamp = this.globalDamping;
+    const globalK = activePoke ? Math.max(140, this.globalStiffness) : this.globalStiffness;
+    // A partly emptied pouch no longer springs back like a full one.
+    const lossDamping = Math.min(1, this.drained * 3) * 5;
+    const globalDamp = pressing ? Math.max(16, this.globalDamping) : this.globalDamping + lossDamping;
     for (let g = 0; g < 2; g++) {
       const gh = clampedDt * 0.5;
       this.squashVelY += ((targetSquash - this.squashY) * globalK - this.squashVelY * globalDamp) * gh;
@@ -364,7 +415,7 @@ export class SoftBodySquishy {
 
     // 2. Integrate viscoelastic soft-body substeps
     const k = this.stiffness;
-    const damp = this.damping;
+    const damp = this.damping + lossDamping;
     // Keep the skin attached while the finger is down. On release each material
     // immediately returns to its own stiffness, damping and shape memory.
     const grip = !activePoke ? 0 : activePoke.mode === 'hold' ? 115 : 242;
@@ -395,14 +446,14 @@ export class SoftBodySquishy {
           const dy = ry - py;
           const dz = rz - pz;
           const d2 = dx * dx + dy * dy + dz * dz;
-          const R = activePoke.radius;
+          const R = activePoke.radius * response.spread;
 
           if (pair) {
             const { other, amount } = pair;
             const ox = rx - other.x, oy = ry - other.y, oz = rz - other.z;
             const near = Math.exp(-d2 / .48), far = Math.exp(-(ox * ox + oy * oy + oz * oz) / .48);
             contact = Math.max(near, far);
-            const pull = (far - near) * amount * .71;
+            const pull = (far - near) * amount * .71 * Math.min(1.18, .56 + softness * .44);
             targetX += (other.x - px) * pull;
             targetZ += (other.z - pz) * pull;
             const bridge = Math.min(1, (near + far) * .8);
@@ -413,7 +464,7 @@ export class SoftBodySquishy {
             const pullLen = pull.length();
             // The underside stays on the table while the contact patch elongates.
             const support = .18 + .82 * Math.min(1, ry / hy);
-            const influence = support * Math.exp(-d2 / (R * R * 1.9));
+            const influence = support * response.stretch * Math.exp(-d2 / (R * R * 1.9));
             contact = influence;
             targetX += pull.x * influence;
             targetY += pull.y * influence;
@@ -431,11 +482,19 @@ export class SoftBodySquishy {
             // Concave super-Gaussian finger indent + Poisson lateral volume-preserving bulge!
             const d = Math.sqrt(d2);
             const nd = d / R;
-            const depth = activePoke.depth * effectiveDepthScale;
+            // Softer materials displace a broader patch. Preserve a thin skin
+            // between the fingertip and the table even in the shallowest mold.
+            const depth = Math.min(activePoke.depth * effectiveDepthScale * softness,
+              hy * 2 * (1 + this.squashY) * .91 / Math.max(.35, -activePoke.inwardDir.y));
 
             if (nd < 3.4) {
               const indent = Math.exp(-nd * nd * 1.42);
               contact = indent;
+              // Blend the old imprint into the new one instead of stacking two
+              // full depths and driving the surface right through the tabletop.
+              targetX *= 1 - indent;
+              targetY *= 1 - indent;
+              targetZ *= 1 - indent;
               if (slide) {
                 const weight = indent * (activePoke.mode === 'rub' ? 1.16 : .92);
                 targetX += slide.x * weight;
@@ -553,9 +612,20 @@ export class SoftBodySquishy {
 
     // 4. Write deformed positions, compute strain attribute, and recompute smooth normals for Core + Shell
     slide?.multiplyScalar(Math.exp(-clampedDt * 9));
+    if (this.settling > 0) {
+      this.settling -= clampedDt;
+      const blend = this.settling <= 0 ? 1 : 1 - Math.exp(-clampedDt * 14);
+      for (let i = 0; i < vertexCount; i++) this.drain[i] += (this.drainTarget[i] - this.drain[i]) * blend;
+    }
     this.syncGeometries(0.011 + 0.008 * surfaceState.averageCoat);
+    if (activePoke && (newlyCracked > .0022 || shellBreakthrough)) {
+      crackWorldPoint = this.sampleDeformationAtRest(activePoke.localPoint, this.tmpCrackPt).applyMatrix4(meshMatrixWorld);
+      crackWorldNormal = this.tmpCrackNorm.copy(activePoke.inwardDir).negate().transformDirection(meshMatrixWorld);
+    }
 
     return {
+      compression: activePoke && pressing ? this.measureCompression(activePoke) : 0,
+      open,
       squishVelocity: Math.min(1, maxVel / 3.2),
       strainEnergy: Math.min(1, totalStrain / (vertexCount * 0.16)),
       newlyCracked,
@@ -587,36 +657,18 @@ export class SoftBodySquishy {
   /** Ultra-fast O(1) deformation lookup by pre-bound vertex index (2,000x faster on mobile WeChat!) */
   public sampleDeformationByVertex(vertexIdx: number, restPos: THREE.Vector3, outPos: THREE.Vector3): THREE.Vector3 {
     const idx = Math.min(this.meshData.vertexCount - 1, Math.max(0, vertexIdx));
-    const start = this.meshData.neighborOffsets[idx];
-    const end = this.meshData.neighborOffsets[idx + 1];
-    let avgX = this.disp[idx * 3];
-    let avgY = this.disp[idx * 3 + 1];
-    let avgZ = this.disp[idx * 3 + 2];
-    let wSum = 1.0;
-
-    for (let e = start; e < end; e++) {
-      const nb3 = this.meshData.neighborIndices[e] * 3;
-      avgX += this.disp[nb3] * 0.45;
-      avgY += this.disp[nb3 + 1] * 0.45;
-      avgZ += this.disp[nb3 + 2] * 0.45;
-      wSum += 0.45;
-    }
-
-    const [hx, hy, hz] = this.meshData.halfExtents;
-    const fullH = Math.max(0.1, hy * 2);
-    const scaleY = Math.max(0.58, 1 + this.squashY);
-    const scaleXZ = 1 / Math.sqrt(scaleY); // True volume-preserving whole-body plumpness!
-    const globalX = (restPos.x * scaleXZ - restPos.x) + this.shearX * Math.pow(Math.max(0, restPos.y / fullH), 1.35);
-    const globalY = restPos.y * scaleY - restPos.y;
-    const globalZ = (restPos.z * scaleXZ - restPos.z) + this.shearZ * Math.pow(Math.max(0, restPos.y / fullH), 1.35);
-
+    // Sample the final mesh so pressure, collapse, toppings and the liquid outlet
+    // follow exactly the same surface. Interior charms inherit only part of it.
+    const { restPositions: rest, halfExtents: [hx, hy, hz] } = this.meshData;
+    const pos = this.coreGeometry.attributes.position.array;
+    const j = idx * 3;
     const radialFrac = Math.min(
       1,
       Math.hypot(restPos.x / hx, (restPos.y - hy) / hy, restPos.z / hz),
     );
     const atten = 0.62 + 0.38 * radialFrac;
 
-    let deformedY = Math.max(0.05, restPos.y + globalY + (avgY / wSum) * atten);
+    let deformedY = Math.max(.012, restPos.y + (pos[j + 1] - rest[j + 1]) * atten);
     // For internal charms (`radialFrac < 0.92`), clamp cleanly below the deformed outer surface vertex
     // so penguins & snowmen NEVER poke out through the top of a deeply squished jelly crater!
     if (radialFrac < 0.92) {
@@ -628,9 +680,9 @@ export class SoftBodySquishy {
     }
 
     outPos.set(
-      restPos.x + globalX + (avgX / wSum) * atten,
+      restPos.x + (pos[j] - rest[j]) * atten,
       deformedY,
-      restPos.z + globalZ + (avgZ / wSum) * atten,
+      restPos.z + (pos[j + 2] - rest[j + 2]) * atten,
     );
     return outPos;
   }
@@ -680,7 +732,8 @@ export class SoftBodySquishy {
     // 1. Update Core deformed positions (Whole-body Q-弹 pudding squash/sway + local finger crater!)
     const fullH = Math.max(0.1, this.meshData.halfExtents[1] * 2);
     const scaleY = Math.max(0.58, 1 + this.squashY);
-    const scaleXZ = 1 / Math.sqrt(scaleY);
+    this.peakHeight = 0;
+    const scaleXZ = Math.min(1.19, 1 / Math.pow(scaleY, .36));
 
     for (let i = 0; i < vertexCount; i++) {
       const i3 = i * 3;
@@ -696,9 +749,11 @@ export class SoftBodySquishy {
       const dx = this.disp[i3];
       const dy = this.disp[i3 + 1];
       const dz = this.disp[i3 + 2];
-      corePos[i3] = gx + dx;
-      corePos[i3 + 1] = Math.max(0.012, gy + dy);
-      corePos[i3 + 2] = gz + dz;
+      const loss = this.drain[i];
+      corePos[i3] = (gx + dx) * (1 - .21 * loss);
+      corePos[i3 + 1] = Math.max(.012, (gy + dy) * (1 - loss));
+      this.peakHeight = Math.max(this.peakHeight, corePos[i3 + 1]);
+      corePos[i3 + 2] = (gz + dz) * (1 - .39 * loss);
 
       const s = Math.min(1, (Math.hypot(dx, dy, dz) + Math.abs(this.squashY) * 0.55) * 3.2);
       strainArr[i] = s;
